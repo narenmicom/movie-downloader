@@ -122,6 +122,18 @@ class IntegrationTest {
 
     @Test
     fun catalog() {
+        val page =
+            """<div data-role="commentContent">Intro</div><div data-role="commentContent"><a href="magnet:?xt=urn:btih:${"b".repeat(40)}&amp;dn=%ZZ">Broken</a><a href="magnet:?dn=Sample+720p&amp;xt=urn:btih:$hash">Magnet</a></div>"""
+        assertEquals("Sample 720p", Catalog.versions(movie, page).single().label)
+        val renamed = release.copy(movie = movie.copy(title = "Different indexer formatting"))
+        assertEquals(
+            listOf(renamed),
+            Catalog.matchingVersions(
+                movie,
+                listOf(renamed, release.copy(movie = Movie("2", "Another title"))),
+            ),
+        )
+
         assertEquals(
             movie,
             Catalog.latest("""<a href="/index.php?/forums/topic/1-sample/">Sample (2025)</a>""")

@@ -82,6 +82,8 @@ data class Page(
     val stale: Long? = null,
 )
 
+internal class VersionLookupError(message: String) : java.io.IOException(message)
+
 class Repository private constructor(val context: Context) {
     companion object {
         private var instance: Repository? = null
@@ -189,12 +191,23 @@ class Repository private constructor(val context: Context) {
                         else Page(listOf(movie), Catalog.resolve(movie))
                     }
                     .recoverCatching {
-                        val pc = state.value.pcs.first { it.cert.isNotBlank() }
+                        val s = state.value
+                        val pc =
+                            s.destination?.takeIf { it.cert.isNotBlank() }
+                                ?: s.pcs.firstOrNull { it.cert.isNotBlank() }
+                                ?: throw VersionLookupError(
+                                    "TamilMV is unavailable. Pair a companion to try Jackett."
+                                )
                         val list =
                             pc.remote()
                                 .post<String, List<Release>>("search", movie?.name ?: query)
-                                .filter { movie == null || it.movie.key == movie.key }
-                        if (movie != null) require(list.isNotEmpty())
+                                .let {
+                                    if (movie == null) it else Catalog.matchingVersions(movie, it)
+                                }
+                        if (movie != null && list.isEmpty())
+                            throw VersionLookupError(
+                                "Jackett returned no matching versions for this movie."
+                            )
                         Page(list.map { it.movie }, list)
                     }
                     .getOrElse {
@@ -203,6 +216,28 @@ class Repository private constructor(val context: Context) {
                             return@withContext json
                                 .decodeFromString<Page>(cached.data)
                                 .copy(stale = cached.time)
+                        if (movie != null)
+                            throw when (it) {
+                                is VersionLookupError -> it
+                                is Status ->
+                                    VersionLookupError(
+                                        when (it.status) {
+                                            401,
+                                            403 ->
+                                                "The companion denied access. Reconnect it in Settings."
+                                            else ->
+                                                "The companion returned HTTP ${it.status}. Test TamilMV in its Jackett dashboard."
+                                        }
+                                    )
+                                is java.net.SocketTimeoutException ->
+                                    VersionLookupError(
+                                        "The companion timed out while looking up versions. Retry."
+                                    )
+                                else ->
+                                    VersionLookupError(
+                                        "Couldn’t load versions from TamilMV or reach the companion. Check the PC connection and retry."
+                                    )
+                            }
                         throw java.io.IOException()
                     }
             db.write(LibraryRow(key, json.encodeToString(result), now))

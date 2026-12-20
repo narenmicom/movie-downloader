@@ -73,8 +73,9 @@ object Catalog {
     fun versions(m: Movie, body: String): List<Release> {
         val doc = Jsoup.parse(body, SOURCE)
         val content =
-            doc.selectFirst("[data-role=commentContent], .ipsType_richText:has(a[href^=magnet])")
-                ?: doc
+            doc.selectFirst(
+                "[data-role=commentContent]:has(a[href^=magnet]), .ipsType_richText:has(a[href^=magnet])"
+            ) ?: doc
         val poster =
             content
                 .select("img")
@@ -85,12 +86,31 @@ object Catalog {
             .select("a[href^=magnet]")
             .mapNotNull { a ->
                 val link = a.attr("href")
-                val dn = link.substringAfter("&dn=", "").substringBefore('&')
-                if (dn.isEmpty() || runCatching { magnetHash(link) }.isFailure) null
-                else Release(m.copy(poster = poster), URLDecoder.decode(dn, "UTF-8"), link)
+                runCatching {
+                        magnetHash(link)
+                        val dn =
+                            link
+                                .substringAfter('?')
+                                .split('&')
+                                .firstOrNull { it.startsWith("dn=") }
+                                ?.substringAfter('=')
+                        val label =
+                            dn?.let { URLDecoder.decode(it, "UTF-8") }?.takeIf { it.isNotBlank() }
+                                ?: a.text().takeIf { it.isNotBlank() }
+                                ?: m.title
+                        Release(m.copy(poster = poster), label, link)
+                    }
+                    .getOrNull()
             }
             .distinctBy { it.hash }
             .also { require(it.isNotEmpty()) }
+    }
+
+    fun matchingVersions(movie: Movie, releases: List<Release>): List<Release> {
+        val exact = releases.filter { it.movie.id == movie.id }
+        return exact
+            .ifEmpty { releases.filter { it.movie.key == movie.key } }
+            .distinctBy { it.hash }
     }
 
     fun torznab(body: String): List<Release> {

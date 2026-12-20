@@ -75,7 +75,7 @@ class Movies(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 upgrade =
                     withContext(Dispatchers.IO) {
-                        runCatching { checkUpgrade("android", "0.1.0") }.getOrNull()
+                        runCatching { checkUpgrade("android", "0.1.1") }.getOrNull()
                     }
                 delay(86400000)
             }
@@ -177,37 +177,54 @@ class Movies(app: Application) : AndroidViewModel(app) {
                 while (isActive) {
                     loading = true
                     message = ""
-                    val data =
-                        runCatching {
-                                if (target == "Details") {
-                                    val selected = requireNotNull(movie)
-                                    val topics =
-                                        (listOf(selected) +
-                                                when (previous) {
-                                                    "Home" -> home?.movies.orEmpty()
-                                                    "Search" -> results?.movies.orEmpty()
-                                                    else -> emptyList()
-                                                })
-                                            .filter { it.key == selected.key }
-                                            .distinctBy { it.id }
-                                    val pages =
-                                        topics.mapNotNull { topic ->
-                                            ensureActive()
-                                            runCatching { repo.browse("", topic) }.getOrNull()
-                                        }
-                                    require(pages.isNotEmpty())
+                    val lookup = runCatching {
+                        if (target == "Details") {
+                            val selected = requireNotNull(movie)
+                            val topics =
+                                (listOf(selected) +
+                                        when (previous) {
+                                            "Home" -> home?.movies.orEmpty()
+                                            "Search" -> results?.movies.orEmpty()
+                                            else -> emptyList()
+                                        })
+                                    .filter { it.key == selected.key }
+                                    .distinctBy { it.id }
+                            val versions = mutableListOf<Release>()
+                            var latest: Page? = null
+                            var failure: VersionLookupError? = null
+                            for (topic in topics) {
+                                ensureActive()
+                                val page =
+                                    try {
+                                        repo.browse("", topic)
+                                    } catch (e: VersionLookupError) {
+                                        failure = failure ?: e
+                                        continue
+                                    }
+                                versions.addAll(page.releases)
+                                latest =
                                     Page(
                                         topics,
-                                        pages.flatMap { it.releases }.distinctBy { it.hash },
-                                        pages.mapNotNull { it.stale }.minOrNull(),
+                                        versions.distinctBy { it.hash },
+                                        listOfNotNull(latest?.stale, page.stale).minOrNull(),
                                     )
-                                } else if (target == "Home") repo.browse("")
-                                else repo.browse(submitted, page = page)
+                                show(latest)
                             }
-                            .getOrNull()
+                            latest
+                                ?: throw (failure
+                                    ?: VersionLookupError("No versions available for this movie."))
+                        } else if (target == "Home") repo.browse("")
+                        else repo.browse(submitted, page = page)
+                    }
+                    val data = lookup.getOrNull()
                     ensureActive()
                     loading = false
-                    if (data == null) message = "Search unavailable"
+                    if (data == null)
+                        message =
+                            if (target == "Details")
+                                (lookup.exceptionOrNull() as? VersionLookupError)?.message
+                                    ?: "Couldn’t load versions for this movie. Retry."
+                            else "Search unavailable"
                     else {
                         when (target) {
                             "Home" -> {
