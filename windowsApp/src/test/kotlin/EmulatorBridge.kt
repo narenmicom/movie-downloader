@@ -110,8 +110,29 @@ class EmulatorBridge {
                     val restarted = Server(store, api.q).start("127.0.0.1", 19443)
                     try {
                         phase("restart")
-                        if (profile == null) assertEquals(1, adds)
-                        else {
+                        if (profile == null) {
+                            assertEquals(1, adds)
+                            if (
+                                adb("shell", "getprop", "ro.build.version.sdk").trim().toInt() >= 33
+                            ) {
+                                tags = ""
+                                adb(
+                                    "shell",
+                                    "pm",
+                                    "grant",
+                                    "house.movies",
+                                    "android.permission.POST_NOTIFICATIONS",
+                                )
+                                phase("wake")
+                                val device = store.devices().keys.single()
+                                assertTrue(
+                                    store
+                                        .observe(Snapshot(emptyList(), null), device)
+                                        .completions!!
+                                        .isEmpty()
+                                )
+                            }
+                        } else {
                             val hash = q.snapshot().items.single().hash
                             require(hash == "a19ad1453211a99ce05bb35b9dc593555cde324c")
                             val sid =

@@ -22,6 +22,36 @@ class IntegrationTest {
     }
 
     @Test
+    fun sleepingDevicesGetMissedCompletionsOnce() {
+        val transfer = Transfer(hash, "Sample", "uploading", 1.0, 0, 0, 1, "movie", "gen-1")
+        val live =
+            Snapshot(listOf(transfer, transfer.copy(generation = "", name = "Personal")), null)
+        val empty = Snapshot(emptyList(), null)
+        val tv =
+            Store(dir).use { db ->
+                fun pair(name: String) = db.identity(db.pair(Login(db.issue(), name))!!.token)
+                val phone = pair("Phone")
+                val tv = pair("TV")
+                val revoked = pair("Removed")
+                db.observe(live)
+                db.manage(revoked)
+                assertTrue(db.observe(live, revoked).completions!!.isEmpty())
+                val keys = db.observe(live, phone).completions!!.keys
+                assertEquals(setOf("$hash/gen-1"), keys)
+                repeat(2) { db.acknowledge(phone, keys) }
+                assertTrue(db.observe(live, phone).completions!!.isEmpty())
+                assertTrue(db.observe(live, pair("New")).completions!!.isEmpty())
+                tv
+            }
+        Store(dir).use { db ->
+            val missed = db.observe(empty, tv)
+            assertEquals(mapOf("$hash/gen-1" to "Sample"), missed.completions)
+            db.acknowledge(tv, missed.completions!!.keys)
+            assertTrue(db.observe(empty, tv).completions!!.isEmpty())
+        }
+    }
+
+    @Test
     fun setupPreservesExistingSettings() {
         val file = dir.resolve("qBittorrent.ini")
         val old = "[Preferences]\r\nOther=unchanged\r\n"
@@ -52,6 +82,42 @@ class IntegrationTest {
         assertNull(select(data.replace(".sig", ".txt")))
         assertNull(select(data.replace("github.com", "example.com")))
         assertNull(select(data.replace("0.2.0", "0.0.9")))
+    }
+
+    @Test
+    fun companionUsesPrivateIpv4Only() {
+        val invalid =
+            listOf("127.0.0.1", "0.0.0.0", "192.0.2.1", "::1").map {
+                java.net.InetAddress.getByName(it)
+            }
+        assertNull(privateAddress(invalid))
+        val home = java.net.InetAddress.getByName("192.168.1.2")
+        assertEquals(home, privateAddress(invalid + home))
+    }
+
+    @Test
+    fun jackettStatusAndFallback() {
+        MockWebServer().use { mock ->
+            mock.start()
+            val local = Jackett("fixture-secret", mock.port)
+            mock.enqueue(
+                MockResponse()
+                    .setBody("""<caps><searching><search available="yes"/></searching></caps>""")
+            )
+            assertContains(local.check(), "ready")
+            val request = mock.takeRequest().requestUrl!!
+            assertEquals("/api/v2.0/indexers/tamilmv/results/torznab/api", request.encodedPath)
+            assertEquals("caps", request.queryParameter("t"))
+            mock.enqueue(MockResponse().setResponseCode(401))
+            assertContains(local.check(), "key")
+            mock.enqueue(MockResponse().setBody("""<error description="fixture-secret"/>"""))
+            assertFalse(local.check().contains("fixture-secret"))
+            mock.enqueue(MockResponse().setBody("<rss><channel/></rss>"))
+            assertTrue(local.search("Sample").isEmpty())
+            mock.enqueue(MockResponse().setResponseCode(503))
+            assertFailsWith<Status> { local.search("Sample") }
+            assertEquals(5, mock.requestCount)
+        }
     }
 
     @Test
@@ -252,6 +318,10 @@ class IntegrationTest {
                             )
                             .code,
                     )
+                    val pending = client.get<Snapshot>("downloads").completions!!
+                    assertEquals(1, pending.size)
+                    client.post<Set<String>, Result>("completions", pending.keys)
+                    assertTrue(client.get<Snapshot>("downloads").completions!!.isEmpty())
                     assertEquals("ok", q.act(Action(transfer, "Cancel", uid())).code)
                     assertContains(deleted, "deleteFiles=false")
                     val savedTags = tags

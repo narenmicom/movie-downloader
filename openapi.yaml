@@ -108,6 +108,15 @@ paths:
       parameters: [{$ref: '#/components/parameters/id'}]
       summary: Pause, Resume, Cancel or confirmed Delete with transfer generation and operation UUID
       responses: *responses
+  /completions:
+    post:
+      summary: Acknowledge completion keys from the current device's saved download snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: array, maxItems: 100, uniqueItems: true, items: {type: string}}
+      responses: *responses
   /downloads/events:
     get:
       summary: WebSocket upgrade for ordered full family snapshots

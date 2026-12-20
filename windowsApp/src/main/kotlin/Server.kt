@@ -14,8 +14,6 @@ import java.security.KeyStore
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.serialization.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Request
 import okhttp3.tls.HeldCertificate
 
 class Server(val store: Store, val q: Qbit, val jackett: String = "") {
@@ -37,19 +35,6 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
     val cert = fingerprint(ks.getCertificate("pc") as java.security.cert.X509Certificate)
     val migration = Migration(store, cert, ks)
 
-    private fun search(query: String): List<Release> {
-        if (jackett.isBlank()) throw Status(503)
-        val url =
-            "http://127.0.0.1:9117/api/v2.0/indexers/tamilmv/results/torznab/api"
-                .toHttpUrl()
-                .newBuilder()
-                .addQueryParameter("apikey", jackett)
-                .addQueryParameter("t", "search")
-                .addQueryParameter("q", query)
-                .build()
-        return Catalog.torznab(http.read(Request.Builder().url(url).build()))
-    }
-
     fun start(hostname: String, number: Int) =
         embeddedServer(
                 Netty,
@@ -61,6 +46,18 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                 },
             ) {
                 install(WebSockets)
+                // A transfer may finish and leave the list while every client is asleep.
+                launch(Dispatchers.IO) {
+                    while (isActive) {
+                        delay(15000)
+                        runCatching {
+                            synchronized(q) {
+                                q.login()
+                                store.observe(q.snapshot())
+                            }
+                        }
+                    }
+                }
                 routing {
                     webSocket("/v1/downloads/events") {
                         val remote = InetAddress.getByName(call.request.local.remoteHost)
@@ -75,7 +72,7 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                                 withContext(Dispatchers.IO) {
                                     synchronized(q) {
                                         q.login()
-                                        q.snapshot()
+                                        store.observe(q.snapshot(), id)
                                     }
                                 }
                             if (store.active(id) == null) break
@@ -131,6 +128,10 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                             val data =
                                 withContext(Dispatchers.IO) {
                                     when (path) {
+                                        "completions" ->
+                                            json.encodeToString(
+                                                store.acknowledge(id, json.decodeFromString(body))
+                                            )
                                         "export" -> {
                                             val links = json.decodeFromString<List<Link>>(body)
                                             json.encodeToString(
@@ -154,7 +155,9 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                                                 store.sync(id, json.decodeFromString(body))
                                             )
                                         "search" ->
-                                            json.encodeToString(search(json.decodeFromString(body)))
+                                            json.encodeToString(
+                                                Jackett(jackett).search(json.decodeFromString(body))
+                                            )
                                         "capabilities" ->
                                             json.encodeToString(
                                                 mapOf(
@@ -169,7 +172,10 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                                             synchronized(q) {
                                                 q.login()
                                                 when (path) {
-                                                    "list" -> json.encodeToString(q.snapshot())
+                                                    "list" ->
+                                                        json.encodeToString(
+                                                            store.observe(q.snapshot(), id)
+                                                        )
                                                     "downloads" ->
                                                         json.encodeToString(
                                                             store.submit(
@@ -204,6 +210,7 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                                 "stage",
                                 "freeze",
                                 "activate",
+                                "completions",
                                 "pairings",
                                 "sessions",
                                 "sync",

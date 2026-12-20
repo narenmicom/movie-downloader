@@ -144,7 +144,14 @@ class Repository private constructor(val context: Context) {
             login()
         }
 
-    suspend fun connect(url: String, cert: String, user: String, secret: String, name: String) =
+    suspend fun connect(
+        url: String,
+        cert: String,
+        user: String,
+        secret: String,
+        name: String,
+        prefer: Boolean = true,
+    ) =
         withContext(Dispatchers.IO) {
             require(url.matches(Regex("https://[A-Za-z0-9.-]+:[0-9]{1,5}")))
             val a =
@@ -162,7 +169,7 @@ class Repository private constructor(val context: Context) {
                 s.copy(
                     first = false,
                     pcs = s.pcs.filterNot { it.id == d.id } + d,
-                    preferred = d.id,
+                    preferred = if (prefer || s.preferred.isEmpty()) d.id else s.preferred,
                     primary = if (s.primary.isEmpty() && cert.isNotEmpty()) d.id else s.primary,
                 )
             }
@@ -202,7 +209,7 @@ class Repository private constructor(val context: Context) {
             result
         }
 
-    private fun notifyOnce(key: String, message: String) {
+    private fun notifyOnce(key: String, message: String): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(
@@ -211,17 +218,24 @@ class Repository private constructor(val context: Context) {
                 NotificationManager.IMPORTANCE_DEFAULT,
             )
         )
-        runCatching {
-            manager.notify(
-                key.hashCode(),
-                Notification.Builder(context, "movies")
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("Family Movies")
-                    .setContentText(message)
-                    .setAutoCancel(true)
-                    .build(),
-            )
-        }
+        if (
+            !manager.areNotificationsEnabled() ||
+                manager.getNotificationChannel("movies")?.importance ==
+                    NotificationManager.IMPORTANCE_NONE
+        )
+            return false
+        return runCatching {
+                manager.notify(
+                    key.hashCode(),
+                    Notification.Builder(context, "movies")
+                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setContentTitle("Family Movies")
+                        .setContentText(message)
+                        .setAutoCancel(true)
+                        .build(),
+                )
+            }
+            .isSuccess
     }
 
     private val syncing = Mutex()
@@ -293,7 +307,42 @@ class Repository private constructor(val context: Context) {
 
     private var lastDiscovery = 0L
 
-    private suspend fun discoverMigration() {
+    // Pairing identity survives DHCP changes. Never send manual credentials to a discovered URL.
+    internal suspend fun reconnect(url: String, cert: String) =
+        withContext(Dispatchers.IO) {
+            val s = state.value
+            val saved = s.pcs.firstOrNull { it.cert.isNotEmpty() && it.cert == cert }
+            val migrated = s.migrated?.takeIf { it.cert == cert }
+            if (saved == null && migrated == null) return@withContext false
+            if (saved != null) {
+                val identity =
+                    saved.copy(url = url).remote().get<Map<String, String>>("capabilities")
+                require(identity["pc"] == saved.id)
+            } else {
+                val target = requireNotNull(migrated).copy(url = url)
+                require(
+                    syncHost(s.copy(migrated = target))
+                        .post<Sync, Sync>("sync", Sync(target.pc))
+                        .pc == target.pc
+                )
+            }
+            change { current ->
+                current.copy(
+                    pcs =
+                        current.pcs.map { d ->
+                            if (d == saved) d.copy(url = url, name = url.substringAfter("//"))
+                            else d
+                        },
+                    migrated =
+                        if (migrated != null && migrated == current.migrated)
+                            migrated.copy(url = url)
+                        else current.migrated,
+                )
+            }
+            true
+        }
+
+    private suspend fun rediscover(syncFailed: Boolean) {
         val s = state.value
         if (
             s.primary.isEmpty() ||
@@ -343,6 +392,18 @@ class Repository private constructor(val context: Context) {
             runCatching { nsd.stopServiceDiscovery(listener) }
         }
         val known = s.pcs.filter { it.cert.isNotEmpty() }.map { it.url }
+        for (url in found.take(12)) {
+            runCatching {
+                val cert = inspect(url)
+                val saved = s.pcs.firstOrNull { it.cert == cert }
+                if (saved != null && saved.id in online.value && s.migrated?.cert != cert)
+                    return@runCatching
+                if (reconnect(url, cert) && saved != null && saved.id !in online.value)
+                    refresh(saved.copy(url = url))
+            }
+        }
+        if (!syncFailed) return
+        if (runCatching { sync() }.isSuccess) return
         for (url in (known + found).distinct().take(12)) {
             val proof =
                 runCatching {
@@ -419,27 +480,30 @@ class Repository private constructor(val context: Context) {
             try {
                 val s = change { it }
                 supervisorScope {
-                    launch {
-                        runCatching { sync() }.onFailure { runCatching { discoverMigration() } }
-                    }
-                    s.pcs.forEach { d ->
-                        launch {
-                            runCatching { refresh(d) }
-                                .onFailure { e ->
-                                    online.update { it - d.id }
-                                    problems.update {
-                                        it +
-                                            (d.id to
-                                                when ((e as? Status)?.status) {
-                                                    401,
-                                                    403 -> "Access denied · reconnect in setup"
-                                                    503 -> "PC online · check qBittorrent"
-                                                    else -> "Waiting for PC"
-                                                })
+                    val syncFailed = async { runCatching { sync() }.isFailure }
+                    s.pcs
+                        .map { d ->
+                            launch {
+                                runCatching { refresh(d) }
+                                    .onFailure { e ->
+                                        online.update { it - d.id }
+                                        problems.update {
+                                            it +
+                                                (d.id to
+                                                    when ((e as? Status)?.status) {
+                                                        401,
+                                                        403 -> "Access denied · reconnect in setup"
+                                                        503 -> "PC online · check qBittorrent"
+                                                        else -> "Waiting for PC"
+                                                    })
+                                        }
                                     }
-                                }
+                            }
                         }
-                    }
+                        .joinAll()
+                    val failed = syncFailed.await()
+                    if (failed || s.pcs.any { it.cert.isNotBlank() && it.id !in online.value })
+                        runCatching { rediscover(failed) }
                 }
             } finally {
                 polling.unlock()
@@ -454,10 +518,18 @@ class Repository private constructor(val context: Context) {
             val seen = s.seen.toMutableSet()
             val recoveries = s.recoveries.toMutableMap()
             val now = System.currentTimeMillis()
+            val finished =
+                snap.completions
+                    ?: snap.items
+                        .filter { it.group == "Completed" }
+                        .associate { "${it.hash}/${it.generation}" to it.name }
+            for ((transfer, title) in finished) {
+                val key = "${d.id}/$transfer"
+                if (key !in seen && (!s.completed || notifyOnce(key, "Finished · $title")))
+                    seen.add(key)
+            }
             for (t in snap.items) {
                 val key = "${d.id}/${t.hash}/${t.generation}"
-                if (t.group == "Completed" && seen.add(key) && s.completed)
-                    notifyOnce(key, "Finished · ${t.name}")
                 if (t.group != "Failed") {
                     recoveries.remove(key)
                     continue
@@ -474,7 +546,16 @@ class Repository private constructor(val context: Context) {
                     retry.add(t)
                 }
             }
-            s.copy(snapshots = s.snapshots + (d.id to snap), seen = seen, recoveries = recoveries)
+            s.copy(
+                snapshots = s.snapshots + (d.id to snap.copy(completions = null)),
+                seen = seen,
+                recoveries = recoveries,
+            )
+        }
+        // Acknowledge only after Room commits the seen set. A lost response is safe to repeat.
+        val delivered = snap.completions.orEmpty().keys.filter { "${d.id}/$it" in state.value.seen }
+        if (d.cert.isNotBlank() && delivered.isNotEmpty()) {
+            runCatching { d.remote().post<List<String>, Result>("completions", delivered) }
         }
         for (t in retry) action(d, t, "Resume")
     }

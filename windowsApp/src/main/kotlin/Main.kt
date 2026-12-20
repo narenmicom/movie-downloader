@@ -37,6 +37,9 @@ fun startup(enable: Boolean) {
     check(ProcessBuilder(listOf("reg.exe") + args).start().waitFor() == 0)
 }
 
+internal fun privateAddress(addresses: List<InetAddress>) =
+    addresses.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+
 fun launchQbit() {
     val exe = File(System.getenv("ProgramFiles"), "qBittorrent/qbittorrent.exe")
     if (
@@ -102,6 +105,8 @@ fun main(args: Array<String>) {
                 delay(86400000)
             }
         }
+        var checking by remember { mutableStateOf(false) }
+        var jackettStatus by remember { mutableStateOf("") }
         var pin by remember { mutableStateOf("") }
         var cert by remember { mutableStateOf("") }
         var running by remember { mutableStateOf(false) }
@@ -145,34 +150,73 @@ fun main(args: Array<String>) {
                                 }
                             q.login()
                             q.snapshot()
-                            val ip =
+                            val adapter =
                                 NetworkInterface.getNetworkInterfaces()
                                     .toList()
-                                    .filter { it.isUp && !it.isLoopback }
-                                    .flatMap { it.inetAddresses.toList() }
-                                    .first { it is Inet4Address && it.isSiteLocalAddress }
+                                    .first {
+                                        it.isUp &&
+                                            !it.isLoopback &&
+                                            privateAddress(it.inetAddresses.toList()) != null
+                                    }
+                                    .name
+                            fun address() =
+                                NetworkInterface.getByName(adapter)
+                                    ?.takeIf { it.isUp }
+                                    ?.let { privateAddress(it.inetAddresses.toList()) }
                             saveConfig(values)
                             val server = Server(store, q, values.key)
-                            server.start(ip.hostAddress, 9443)
+                            var ip = requireNotNull(address())
+                            var engine = server.start(ip.hostAddress, 9443)
                             cert = server.cert
                             running = true
-                            status =
-                                "Connected  •  https://${ip.hostAddress}:9443  •  ${bytes(folder.usableSpace)} free"
-                            runCatching {
-                                    val dns = JmDNS.create(ip)
-                                    dns.registerService(
-                                        ServiceInfo.create(
-                                            "_familymovies._tcp.local.",
-                                            InetAddress.getLocalHost().hostName,
-                                            9443,
-                                            "api=1",
-                                        )
-                                    )
-                                    Runtime.getRuntime().addShutdownHook(Thread { dns.close() })
+                            scope.launch(Dispatchers.IO) {
+                                // Keep the chosen adapter. Never fall back to a wildcard listener
+                                // or another network.
+                                while (isActive) {
+                                    status =
+                                        "Connected  •  https://${ip.hostAddress}:9443  •  ${bytes(folder.usableSpace)} free"
+                                    var dns: JmDNS? = null
+                                    try {
+                                        runCatching {
+                                                val service = JmDNS.create(ip)
+                                                dns = service
+                                                service.registerService(
+                                                    ServiceInfo.create(
+                                                        "_familymovies._tcp.local.",
+                                                        InetAddress.getLocalHost().hostName,
+                                                        9443,
+                                                        "api=1",
+                                                    )
+                                                )
+                                            }
+                                            .onFailure {
+                                                warning =
+                                                    "Discovery unavailable. Enter the address manually."
+                                            }
+                                        do {
+                                            delay(10000)
+                                        } while (runCatching { address() }.getOrNull() == ip)
+                                    } finally {
+                                        runCatching { dns?.close() }
+                                        engine.stop(250, 1500)
+                                    }
+                                    status = "Waiting for the home network…"
+                                    while (isActive) {
+                                        val next = runCatching { address() }.getOrNull()
+                                        if (next != null) {
+                                            val rebound =
+                                                runCatching { server.start(next.hostAddress, 9443) }
+                                                    .getOrNull()
+                                            if (rebound != null) {
+                                                engine = rebound
+                                                ip = next
+                                                break
+                                            }
+                                        }
+                                        delay(10000)
+                                    }
                                 }
-                                .onFailure {
-                                    warning = "Discovery unavailable. Enter the address manually."
-                                }
+                            }
                         }
                         if (store.read("startup") == null) toggle()
                     }
@@ -273,6 +317,8 @@ fun main(args: Array<String>) {
                                 }
                             }
                             Text(status)
+                            if (running && c.key.isNotBlank())
+                                Text("Jackett · TamilMV fallback configured")
                             if (warning.isNotEmpty())
                                 Text(warning, color = MaterialTheme.colorScheme.error)
                             if (!running) {
@@ -343,7 +389,10 @@ fun main(args: Array<String>) {
                                 }
                                 OutlinedTextField(
                                     c.key,
-                                    { c = c.copy(key = it) },
+                                    {
+                                        c = c.copy(key = it.trim())
+                                        jackettStatus = ""
+                                    },
                                     label = { Text("Jackett API key") },
                                     visualTransformation = PasswordVisualTransformation(),
                                 )
@@ -410,6 +459,36 @@ fun main(args: Array<String>) {
                                     Text("Connection help")
                                 }
                             }
+                            Row {
+                                TextButton({
+                                    runCatching {
+                                            java.awt.Desktop.getDesktop()
+                                                .browse(URI("http://127.0.0.1:9117/"))
+                                        }
+                                        .onFailure {
+                                            jackettStatus =
+                                                "Open Jackett at 127.0.0.1 on port 9117."
+                                        }
+                                }) {
+                                    Text("Open Jackett dashboard")
+                                }
+                                TextButton(
+                                    {
+                                        val key = c.key
+                                        checking = true
+                                        scope.launch {
+                                            val result =
+                                                withContext(Dispatchers.IO) { Jackett(key).check() }
+                                            if (c.key == key) jackettStatus = result
+                                            checking = false
+                                        }
+                                    },
+                                    enabled = c.key.isNotBlank() && !checking,
+                                ) {
+                                    Text(if (checking) "Checking…" else "Test Jackett")
+                                }
+                            }
+                            if (jackettStatus.isNotBlank()) Text(jackettStatus)
                             Text("Daily backups · Watchlist and preference recovery")
                             backups.forEach { f -> TextButton({ restore = f }) { Text(f.name) } }
                             restore?.let { f ->

@@ -568,6 +568,12 @@ fun Shelf(vm: Movies, movies: List<Movie>, page: Page? = null) {
 
 @Composable
 fun Setup(vm: Movies, tv: Boolean) {
+    val library by vm.repo.state.collectAsState()
+    val permission =
+        rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) {}
+    var prefer by remember { mutableStateOf(false) }
     var companion by remember { mutableStateOf(true) }
     var address by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("9443") }
@@ -679,6 +685,15 @@ fun Setup(vm: Movies, tv: Boolean) {
             label = { Text(if (companion) "Six-digit PIN" else "Password") },
             visualTransformation = PasswordVisualTransformation(),
         )
+        if (library.destination != null) {
+            Pill(
+                if (prefer) "✓ Use for future downloads"
+                else "Keep ${library.destination?.name} as preferred",
+                prefer,
+            ) {
+                prefer = !prefer
+            }
+        }
         if (!busy)
             Pill(if (companion) "Fingerprint matches · Pair" else "Test and connect", true) {
                 busy = true
@@ -690,7 +705,14 @@ fun Setup(vm: Movies, tv: Boolean) {
                             user,
                             secret,
                             if (tv) "Android TV" else Build.MODEL,
+                            prefer = prefer || vm.pending != null,
                         )
+                        if (
+                            Build.VERSION.SDK_INT >= 33 &&
+                                library.pcs.size <= 1 &&
+                                (library.completed || library.failures)
+                        )
+                            permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         val release = vm.pending
                         vm.pending = null
                         vm.go(if (release == null) "Home" else "Details")

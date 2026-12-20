@@ -140,7 +140,13 @@ data class Transfer(
 @Serializable
 data class Result(val code: String = "ok", val free: Long? = null, val transfer: Transfer? = null)
 
-@Serializable data class Snapshot(val items: List<Transfer>, val free: Long?)
+@Serializable
+data class Snapshot(
+    val items: List<Transfer>,
+    val free: Long?,
+    // Null means direct qBittorrent or a companion without durable completion delivery.
+    val completions: Map<String, String>? = null,
+)
 
 @Serializable data class Action(val transfer: Transfer, val command: String, val operation: String)
 

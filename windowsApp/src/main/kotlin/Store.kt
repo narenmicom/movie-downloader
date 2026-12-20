@@ -17,6 +17,8 @@ data class Device(
 
 @Serializable data class Invitation(val from: String, val mode: String, val values: Prefs)
 
+@Serializable private data class Completion(val title: String, val waiting: Set<String>)
+
 @Serializable data class Receipt(val request: Ticket, val result: Result? = null)
 
 class Store(val dir: File, val clock: () -> Long = System::currentTimeMillis) : AutoCloseable {
@@ -146,6 +148,49 @@ class Store(val dir: File, val clock: () -> Long = System::currentTimeMillis) : 
             (if (visitor) visitors() else devices()) +
                 (id to if (name == null) d.copy(revoked = true) else d.copy(name = name)),
         )
+    }
+
+    private fun completions() = load<Map<String, Completion>>("completions").orEmpty()
+
+    @Synchronized
+    fun observe(snapshot: Snapshot, recipient: String? = null): Snapshot {
+        val paired = devices().filterValues { !it.revoked }.keys
+        val old = completions()
+        val finished =
+            snapshot.items
+                .filter { it.generation.isNotEmpty() && it.group == "Completed" }
+                .associateBy { "${it.hash}/${it.generation}" }
+        val next =
+            old.mapValues { (_, event) -> event.copy(waiting = event.waiting.intersect(paired)) }
+                .filterValues { it.waiting.isNotEmpty() }
+                .toMutableMap()
+        for ((key, t) in finished) {
+            // Retain an acknowledged marker while qBittorrent still returns this generation.
+            next.putIfAbsent(
+                key,
+                if (key in old) Completion("", emptySet()) else Completion(t.name, paired),
+            )
+        }
+        if (next != old) save("completions", next)
+        val pending =
+            next
+                .filterValues { recipient in it.waiting }
+                .entries
+                .take(100)
+                .associate { it.key to it.value.title }
+        return snapshot.copy(completions = pending)
+    }
+
+    @Synchronized
+    fun acknowledge(id: String, keys: Set<String>): Result {
+        require(keys.size <= 100 && devices()[id]?.revoked == false)
+        val old = completions()
+        val next =
+            old.mapValues { (k, event) ->
+                if (k in keys) event.copy(waiting = event.waiting - id) else event
+            }
+        if (next != old) save("completions", next)
+        return Result()
     }
 
     @Synchronized

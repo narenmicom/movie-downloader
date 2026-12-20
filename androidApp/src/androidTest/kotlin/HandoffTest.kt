@@ -20,6 +20,14 @@ class HandoffTest {
                 val cert = withContext(Dispatchers.IO) { inspect(base) }
                 require(cert == args.getString("cert"))
                 repo.connect(base, cert, "", args.getString("code")!!, "Emulator")
+            } else if (phase == "wake") {
+                check(before.seen.isEmpty())
+                repo.poll()
+                check(repo.state.value.snapshots.getValue(before.preferred).items.isEmpty())
+                val seen = repo.state.value.seen.single()
+                check(seen.startsWith(before.preferred + "/"))
+                repo.poll()
+                check(repo.state.value.seen.single() == seen)
             } else if (phase == "offline") {
                 val hash =
                     if (args.getString("real") == "true") "a19ad1453211a99ce05bb35b9dc593555cde324c"
@@ -34,7 +42,15 @@ class HandoffTest {
                 repo.poll()
                 check(repo.state.value.queue.single().attempts == 0)
             } else {
-                if (phase == "restart") check(before.queue.single().release.movie.id == "77")
+                if (phase == "restart") {
+                    check(before.queue.single().release.movie.id == "77")
+                    val pc = before.pcs.single()
+                    repo.change { it.copy(pcs = listOf(pc.copy(url = "https://127.0.0.1:19444"))) }
+                    check(!repo.reconnect(pc.url, "0".repeat(64)))
+                    check(repo.state.value.pcs.single().url != pc.url)
+                    check(repo.reconnect(pc.url, pc.cert))
+                    check(repo.state.value.queue == before.queue)
+                }
                 repo.poll()
                 check(repo.state.value.queue.isEmpty())
                 repo.poll()
