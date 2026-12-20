@@ -1,3 +1,5 @@
+import java.util.Properties
+
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -21,12 +23,17 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 
+val releases = Properties().apply {
+    rootProject.file("shared/src/commonMain/resources/family-releases.properties")
+        .inputStream().use { load(it) }
+}
+
 compose.desktop.application {
     mainClass = "house.movies.MainKt"
     nativeDistributions {
         targetFormats(TargetFormat.Msi)
         packageName = "Family Movies"
-        packageVersion = "1.0.0"
+        packageVersion = releases.getProperty("windowsVersion")
         modules("java.sql", "jdk.crypto.ec", "java.naming", "jdk.unsupported", "java.management")
         windows {
             upgradeUuid = "3516f9b8-e9a5-482e-a213-6aeb9b04f8de"

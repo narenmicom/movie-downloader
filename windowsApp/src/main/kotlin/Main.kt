@@ -96,14 +96,16 @@ fun main(args: Array<String>) {
                 "Enable Web UI in qBittorrent 5 → Options → Web UI. Use loopback (127.0.0.1)."
             )
         }
-        var update by remember { mutableStateOf<Upgrade?>(null) }
+        val updates = remember { AppUpdates("windows") }
+        val update by updates.state.collectAsState()
+        fun checkForUpdates() {
+            show = true
+            scope.launch { updates.check() }
+        }
         LaunchedEffect(windows) {
             while (windows) {
-                update =
-                    withContext(Dispatchers.IO) {
-                        runCatching { checkUpgrade("windows", "1.0.0") }.getOrNull()
-                    }
-                if (update != null) show = true
+                updates.check()
+                if (updates.state.value.offer != null) show = true
                 delay(86400000)
             }
         }
@@ -257,6 +259,7 @@ fun main(args: Array<String>) {
                 onAction = { show = true },
                 menu = {
                     Item("Open companion", onClick = { show = true })
+                    Item("Check for updates", onClick = ::checkForUpdates)
                     Item(
                         "Pair a device",
                         enabled = running,
@@ -294,30 +297,28 @@ fun main(args: Array<String>) {
                                 if (running) "Pair a device" else "Connect this PC",
                                 style = MaterialTheme.typography.headlineLarge,
                             )
-                            update?.let { release ->
-                                Text("Companion ${release.version} is available")
-                                Row {
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Text("Version ${updates.version}")
+                                TextButton(::checkForUpdates, enabled = !update.busy && update.offer == null) {
+                                    Text("Check for updates")
+                                }
+                            }
+                            if (update.message.isNotEmpty()) Text(update.message)
+                            update.offer?.let { release ->
+                                Text("Companion ${release.version} is available. The companion will close when setup opens.")
+                                if (update.busy) LinearProgressIndicator()
+                                else Row {
                                     Button({
-                                        update = null
                                         scope.launch {
-                                            runCatching {
-                                                    val installer =
-                                                        withContext(Dispatchers.IO) {
-                                                            release.installFile(
-                                                                home.resolve("updates")
-                                                            )
-                                                        }
-                                                    java.awt.Desktop.getDesktop().open(installer)
-                                                }
-                                                .onFailure {
-                                                    warning =
-                                                        "Could not download or verify this installer."
-                                                }
+                                            updates.install(home.resolve("updates")) { installer ->
+                                                java.awt.Desktop.getDesktop().open(installer)
+                                                exitApplication()
+                                            }
                                         }
                                     }) {
-                                        Text("Download, verify and open installer")
+                                        Text("Download and install")
                                     }
-                                    TextButton({ update = null }) { Text("Later") }
+                                    TextButton(updates::later) { Text("Later") }
                                 }
                             }
                             Text(status)

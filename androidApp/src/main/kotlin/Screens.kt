@@ -1,7 +1,6 @@
 package house.movies
 
 import android.app.Application
-import android.content.Intent
 import android.net.nsd.*
 import android.os.*
 import androidx.activity.ComponentActivity
@@ -22,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.core.content.FileProvider
 import androidx.lifecycle.*
 import coil.compose.AsyncImage
 import java.util.Date
@@ -38,6 +36,7 @@ open class MoviesActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val vm by viewModels<Movies>()
         schedule(this, true)
+        scheduleUpdates(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -69,15 +68,12 @@ open class MoviesActivity : ComponentActivity() {
 
 class Movies(app: Application) : AndroidViewModel(app) {
     val repo = Repository.of(app)
-    var upgrade by mutableStateOf<Upgrade?>(null)
+    val updates = AppUpdates("android")
 
     init {
         viewModelScope.launch {
             while (isActive) {
-                upgrade =
-                    withContext(Dispatchers.IO) {
-                        runCatching { checkUpgrade("android", "0.1.2") }.getOrNull()
-                    }
+                updates.check()
                 delay(86400000)
             }
         }
@@ -389,37 +385,7 @@ fun App(vm: Movies, tv: Boolean) {
             }
     }
     BackHandler(vm.screen != "Home") { vm.back() }
-    vm.upgrade?.let { update ->
-        AlertDialog(
-            { vm.upgrade = null },
-            title = { Text("Family Movies ${update.version} is available") },
-            text = { Text("Download and verify the APK, then open the Android installer?") },
-            confirmButton = {
-                TextButton({
-                    vm.upgrade = null
-                    vm.work {
-                        val context = vm.repo.context
-                        val file =
-                            withContext(Dispatchers.IO) {
-                                update.installFile(context.cacheDir.resolve("updates"))
-                            }
-                        val uri = FileProvider.getUriForFile(context, "house.movies.updates", file)
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(uri, "application/vnd.android.package-archive")
-                                .addFlags(
-                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                        Intent.FLAG_ACTIVITY_NEW_TASK
-                                )
-                        )
-                    }
-                }) {
-                    Text("Download")
-                }
-            },
-            dismissButton = { TextButton({ vm.upgrade = null }) { Text("Later") } },
-        )
-    }
+    UpdatePrompt(vm.updates)
     val tabs = listOf("Home", "Search", "Downloads", "PC library", "Settings")
     val destination = if (vm.screen == "PC library" && vm.libraryPc.isNotEmpty())
         s.pcs.find { it.id == vm.libraryPc } else s.destination
@@ -1147,6 +1113,8 @@ fun Settings(vm: Movies, s: Library) {
     NotificationSettings(vm, s)
     Heading("Storage")
     Pill("Manage storage") { vm.go("PC library") }
+    Heading("App updates")
+    UpdateSettings(vm.updates)
 }
 
 @Composable
@@ -1343,7 +1311,7 @@ private fun TvChoice(
 private fun TvSettings(vm: Movies, s: Library) {
     var category by remember { mutableStateOf("Devices") }
     TvPanes(0.55f, category, { controls ->
-        listOf("Devices", "Preferences", "Notifications", "Storage").forEach { name ->
+        listOf("Devices", "Preferences", "Notifications", "Storage", "App updates").forEach { name ->
             TvChoice(name, category == name, controls) { category = name }
         }
     }) {
@@ -1351,6 +1319,7 @@ private fun TvSettings(vm: Movies, s: Library) {
             "Devices" -> DeviceSettings(vm, s)
             "Preferences" -> PreferenceSettings(vm, s)
             "Notifications" -> NotificationSettings(vm, s)
+            "App updates" -> UpdateSettings(vm.updates)
             "Storage" -> {
                 val pc = s.destination
                 if (pc == null) Pill("Connect a computer") { vm.go("Setup") }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.google.devtools.ksp") version "2.1.21-2.0.1"
     alias(libs.plugins.android)
@@ -6,14 +8,19 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
+val releases = Properties().apply {
+    rootProject.file("shared/src/commonMain/resources/family-releases.properties")
+        .inputStream().use { load(it) }
+}
+
 android {
     namespace = "house.movies"
     compileSdk = 35
     defaultConfig {
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = releases.getProperty("androidCode").toInt()
+        versionName = releases.getProperty("androidVersion")
     }
     buildFeatures.compose = true
     compileOptions {

@@ -47,6 +47,22 @@ A family tag, per-transfer generation, movie tag and hash distinguish ownership.
 
 The default tests use synthetic data, loopback Ktor, TLS and a mock Web API. The opt-in Android bridge test runs separate instrumentation processes across a companion outage. With a fresh disposable AVD and adb on PATH, set FAMILY_DISPOSABLE_AVD to its serial and run `scripts/emulator-handoff.sh`. It uses port 19443, leaves the test installation on that AVD and never clears a device. The TEST_QB_TEMP override is only for an isolated developer fixture with a synthetic loopback seeder on port 59390. Never point tests at a personal profile.
 
-Before a public build, choose a repository, license and signing identities. Supply `shared/src/commonMain/resources/family-releases.properties` using the adjacent example. Without it both update clients stay disabled. Stable tags follow android-vX.Y.Z and windows-vX.Y.Z. Attach FamilyMovies-X.Y.Z.apk or FamilyMovies-X.Y.Z.msi plus the corresponding .sig containing a Base64 SHA256withRSA signature over the UTF-8 prefix `family-movies/EXT/X.Y.Z\n` and the installer bytes. The prefix ends in a single newline. Keep private keys out of the repository. Verify platform signing and upgrade paths separately.
+## In-app updates
+
+Phone, TV and Windows check the public GitHub releases at startup and daily. **Settings → App updates** on Android and **Check for updates** in the companion or tray run a manual check. Android also schedules a daily background check when notifications are allowed. Choose **Later** to dismiss an offer. **Download and install** verifies the installer signature before opening the system installer. Android may first ask you to allow installations from Family Movies. Windows closes the companion when setup opens. Start the installed companion after setup.
+
+Install the first update-enabled build manually. Keep using the same Android signing certificate, including for offline installs. The update signature is separate from Android and Windows platform signing.
+
+### Preparing an update
+
+1. Bump the relevant version in `shared/src/commonMain/resources/family-releases.properties`. Increment `androidCode` for every new APK. Build the APK or Windows MSI using the commands above.
+2. On the signing machine, run the matching command with Python 3 and OpenSSL. The APK needs its Gradle output metadata alongside it. Keep the private RSA key outside the repo at `~/.config/family-movies/update-signing.pem` or set `FAMILY_UPDATE_KEY` to its location. Back it up securely. Installed clients trust the public key shipped with them.
+
+```sh
+python3 scripts/prepare-update.py androidApp/build/outputs/apk/debug/androidApp-debug.apk
+python3 scripts/prepare-update.py "windowsApp/build/compose/binaries/main/msi/Family Movies-1.0.1.msi"
+```
+
+3. Review the installer, its detached signature and checksum in `build/updates/<tag>/`. After approval, attach all three files to a stable GitHub release using the printed tag (`android-vX.Y.Z` or `windows-vX.Y.Z`). Drafts, prereleases and releases missing either the installer or signature are ignored. The signature covers the UTF-8 prefix `family-movies/EXT/X.Y.Z\n` with one trailing newline followed by the installer bytes. Choose a license and production signing identities before public distribution.
 
 The API inventory is in [openapi.yaml](openapi.yaml). Both clients use OkHttp for shared JVM and Android transport. Ktor serves the Windows API. Full sync snapshots use per-field timestamps and removal records. Large households, concurrent edits during migration, DHCP changes, real Jackett service behavior and production release compatibility need further validation. This is a development build.
