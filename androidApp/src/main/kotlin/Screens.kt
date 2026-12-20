@@ -75,7 +75,7 @@ class Movies(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 upgrade =
                     withContext(Dispatchers.IO) {
-                        runCatching { checkUpgrade("android", "0.1.1") }.getOrNull()
+                        runCatching { checkUpgrade("android", "0.1.2") }.getOrNull()
                     }
                 delay(86400000)
             }

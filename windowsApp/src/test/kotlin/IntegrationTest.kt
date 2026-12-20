@@ -125,6 +125,20 @@ class IntegrationTest {
         val page =
             """<div data-role="commentContent">Intro</div><div data-role="commentContent"><a href="magnet:?xt=urn:btih:${"b".repeat(40)}&amp;dn=%ZZ">Broken</a><a href="magnet:?dn=Sample+720p&amp;xt=urn:btih:$hash">Magnet</a></div>"""
         assertEquals("Sample 720p", Catalog.versions(movie, page).single().label)
+        val hybrid = release.magnet + "&xt=urn:btmh:1220" + "a".repeat(64)
+        val escaped = hybrid.replace("&", "&amp;")
+        assertEquals(
+            release.magnet,
+            Catalog.versions(movie, "<a href='$escaped'>Sample</a>").single().magnet,
+        )
+        assertEquals(
+            release.magnet,
+            Catalog.torznab(
+                    "<rss><channel><item><title>Sample</title><link>$escaped</link></item></channel></rss>"
+                )
+                .single()
+                .magnet,
+        )
         val renamed = release.copy(movie = movie.copy(title = "Different indexer formatting"))
         assertEquals(
             listOf(renamed),

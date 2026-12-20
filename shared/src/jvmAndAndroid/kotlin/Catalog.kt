@@ -70,6 +70,15 @@ object Catalog {
         error("Topic redirect limit")
     }
 
+    // Existing companions identify transfers by the v1 hash. Keep that form for hybrid links.
+    private val v2Topic = Regex("xt=urn:btmh:1220[0-9a-fA-F]{64}")
+
+    private fun compatibleMagnet(link: String): String {
+        require(link.startsWith("magnet:?"))
+        val params = link.removePrefix("magnet:?").split('&').filterNot(v2Topic::matches)
+        return ("magnet:?" + params.joinToString("&")).also { magnetHash(it) }
+    }
+
     fun versions(m: Movie, body: String): List<Release> {
         val doc = Jsoup.parse(body, SOURCE)
         val content =
@@ -85,9 +94,8 @@ object Catalog {
         return content
             .select("a[href^=magnet]")
             .mapNotNull { a ->
-                val link = a.attr("href")
                 runCatching {
-                        magnetHash(link)
+                        val link = compatibleMagnet(a.attr("href"))
                         val dn =
                             link
                                 .substringAfter('?')
@@ -124,8 +132,8 @@ object Catalog {
                     item
                         .select("link, magneturl, enclosure, attr, torznab|attr")
                         .flatMap { listOf(it.text(), it.attr("url"), it.attr("value")) }
-                        .firstOrNull {
-                            it.startsWith("magnet:?") && runCatching { magnetHash(it) }.isSuccess
+                        .firstNotNullOfOrNull { value ->
+                            runCatching { compatibleMagnet(value) }.getOrNull()
                         } ?: return@mapNotNull null
                 val id =
                     Regex("/topic/(\\d+)").find(item.text())?.groupValues?.get(1)
