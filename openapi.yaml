@@ -1,0 +1,140 @@
+openapi: 3.1.0
+info:
+  title: Family Movies companion
+  version: 1.0.0
+servers:
+  - url: https://{host}:9443/v1
+    variables:
+      host:
+        default: homepc.local
+security:
+  - session: []
+components:
+  securitySchemes:
+    session: {type: http, scheme: bearer, description: Ten-minute device session}
+    refresh: {type: http, scheme: bearer, description: Paired credential or migrated sync-only credential}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {type: string}}
+  schemas:
+    Movie:
+      type: object
+      required: [id, title]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        poster: {type: string}
+    Release:
+      type: object
+      required: [movie, label, magnet]
+      properties:
+        movie: {$ref: '#/components/schemas/Movie'}
+        label: {type: string}
+        magnet: {type: string, format: uri}
+        seeds: {type: [integer, 'null']}
+    Ticket:
+      type: object
+      required: [id, pc, release]
+      properties:
+        id: {type: string, format: uuid}
+        pc: {type: string, format: uuid}
+        release: {$ref: '#/components/schemas/Release'}
+        confirmed: {type: boolean, default: false}
+  responses:
+    json:
+      description: Successful JSON response
+      content:
+        application/json:
+          schema: {}
+    failure:
+      description: Invalid input (400), expired session (401), revoked or unauthorized access (403), unavailable service (503)
+paths:
+  /pairings:
+    post:
+      security: []
+      summary: Redeem a one-use PIN after comparing certificate fingerprints
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, pin]
+              properties:
+                name: {type: string}
+                pin: {type: string, pattern: '^[0-9]{6}$'}
+      responses: &responses
+        '200': {$ref: '#/components/responses/json'}
+        default: {$ref: '#/components/responses/failure'}
+  /sessions:
+    post:
+      security: [{refresh: []}]
+      summary: Exchange the paired credential for a short-lived session
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object}
+      responses: *responses
+  /capabilities:
+    get:
+      summary: Get PC ID, API version and Jackett configuration status
+      responses: *responses
+  /search:
+    post:
+      summary: Query the configured TamilMV Jackett indexer
+      requestBody:
+        content:
+          application/json:
+            schema: {type: string}
+      responses: *responses
+  /downloads:
+    get:
+      summary: Current family transfers and available storage
+      responses: *responses
+    post:
+      summary: Reserve or reconcile a request and return its result code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Ticket'}
+      responses: *responses
+  /requests/{id}:
+    get:
+      parameters: [{$ref: '#/components/parameters/id'}]
+      summary: Read a device-owned receipt
+      responses: *responses
+  /downloads/{id}/actions:
+    post:
+      parameters: [{$ref: '#/components/parameters/id'}]
+      summary: Pause, Resume, Cancel or confirmed Delete with transfer generation and operation UUID
+      responses: *responses
+  /downloads/events:
+    get:
+      summary: WebSocket upgrade for ordered full family snapshots
+      responses:
+        '101': {description: Switching protocols}
+  /sync:
+    post:
+      summary: Merge offline edits, process invitations and return device-authorized household state
+      responses: *responses
+  /export:
+    post:
+      summary: Snapshot household state for migration
+      responses: *responses
+  /stage:
+    post:
+      summary: Stage a snapshot at an empty destination
+      responses: *responses
+  /freeze:
+    post:
+      summary: Stop source writes and sign the staged snapshot digest
+      responses: *responses
+  /activate:
+    post:
+      summary: Verify the signed cutover and enable sync on the target
+      responses: *responses
+  /handoff:
+    get:
+      security: []
+      summary: Discover a signed PC identity transition without receiving household data
+      responses: *responses

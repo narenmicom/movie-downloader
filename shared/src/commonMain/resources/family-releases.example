@@ -1,0 +1,3 @@
+# Supply family-releases.properties only when a repository and signing key have been selected.
+repo=owner/repository
+key=base64-encoded-RSA-public-key-X509

@@ -1,0 +1,42 @@
+# Family Movies
+
+One Android APK serves phones and Android TV. A Windows companion pairs over the home network and submits transfers to a separately installed qBittorrent 5.x. Use only material you have permission to download.
+
+## Build
+
+Use JDK 17 with the Android SDK (platform 35 and build tools 35). Set ANDROID_HOME or use local.properties. The wrapper pins Gradle 8.13.
+
+```sh
+./gradlew :shared:jvmTest :shared:testDebugUnitTest :windowsApp:test \
+  :androidApp:lintDebug :androidApp:assembleDebug :windowsApp:windowsZip
+# With disposable Android emulators attached
+./gradlew :androidApp:connectedDebugAndroidTest
+# On a Windows x64 build host with the MSI packaging tools
+./gradlew :windowsApp:packageMsi
+```
+
+- Android debug APK lives under `androidApp/build/outputs/apk/debug/`. Install the same file on both devices. Use the phone or Leanback launcher.
+- Extract `windowsApp/build/distributions/FamilyMovies-windows-x64.zip` on Windows x64. With Java 17 on PATH, launch `FamilyMovies.cmd`. The MSI packages its own runtime. Start at sign-in requires the installed build.
+- The Android setup screen supports browsing before pairing. Direct qBittorrent requires a trusted HTTPS Web UI with an explicit port. These credentials grant broad access to qBittorrent outside the app. A direct connection cannot host family sync.
+
+## Companion setup
+
+1. Install and open qBittorrent separately. Automatic setup is opt-in and requires the standard Windows installation, a stopped process and a profile with no Web UI settings. It saves a backup next to the INI, creates a random login and restricts the Web UI to loopback. For an existing Web UI, use manual setup with the local port and credentials.
+2. Choose a dedicated family directory. The companion sets the save path per new transfer. Changes to this folder take effect after restarting the companion. Use `--setup` at launch to edit connection settings.
+3. Optional fallback uses an independently installed Jackett with TamilMV enabled and a local API key. The companion links to the installer. Jackett must be reachable on 127.0.0.1 port 9117. Only magnet-bearing results are usable.
+4. Allow TCP 9443 and local DNS-SD on the private network only. Do not forward ports. Compare the entire SHA-256 fingerprint shown on both devices before submitting the two-minute PIN. Five failed guesses close pairing. Saved connections pin the certificate. A changed address can be entered in setup.
+5. Keep the tray process running for sync, queued submissions and notifications. The first paired PC hosts family data. Settings can move it to a second paired PC with empty household data. Keep both online until activation. If interrupted after the source freezes, retry the same destination. Transferred identities get sync access only. Revoke migrated devices on the new host.
+
+## Storage and recovery
+
+Android uses Room for durable state, cached pages and the edit outbox, with Keystore-backed encrypted preferences for credentials. WorkManager handles deferred checks. The companion uses SQLite under the current user's LocalAppData, Windows DPAPI for the connection configuration and a local PKCS12 server identity. Protect the entire directory. Seven verified daily snapshots rotate locally. Restore imports shared watchlist and preference records only, preserving current device authorization, receipts and PC role. It rejects snapshots from another migration epoch.
+
+A family tag, per-transfer generation, movie tag and hash distinguish ownership. Cancellation keeps data. Deletion requires explicit confirmation from Downloads. qBittorrent has no atomic compare-and-delete operation. Do not manually reassign tags, replace torrents or reuse the family directory for personal data while commands are in flight.
+
+## Tests and release gates
+
+The default tests use synthetic data, loopback Ktor, TLS and a mock Web API. The opt-in Android bridge test runs separate instrumentation processes across a companion outage. With a fresh disposable AVD and adb on PATH, set FAMILY_DISPOSABLE_AVD to its serial and run `scripts/emulator-handoff.sh`. It uses port 19443, leaves the test installation on that AVD and never clears a device. The TEST_QB_TEMP override is only for an isolated developer fixture with a synthetic loopback seeder on port 59390. Never point tests at a personal profile.
+
+Before a public build, choose a repository, license and signing identities. Supply `shared/src/commonMain/resources/family-releases.properties` using the adjacent example. Without it both update clients stay disabled. Stable tags follow android-vX.Y.Z and windows-vX.Y.Z. Attach FamilyMovies-X.Y.Z.apk or FamilyMovies-X.Y.Z.msi plus the corresponding .sig containing a Base64 SHA256withRSA signature over the UTF-8 prefix `family-movies/EXT/X.Y.Z\n` and the installer bytes. The prefix ends in a single newline. Keep private keys out of the repository. Verify platform signing and upgrade paths separately.
+
+The API inventory is in [openapi.yaml](openapi.yaml). Both clients use OkHttp for shared JVM and Android transport. Ktor serves the Windows API. Full sync snapshots use per-field timestamps and removal records. Large households, concurrent edits during migration, DHCP changes, real Jackett service behavior and production release compatibility need further validation. This is a development build.

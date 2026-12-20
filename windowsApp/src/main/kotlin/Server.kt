@@ -1,0 +1,222 @@
+package house.movies
+
+import io.ktor.http.*
+import io.ktor.server.application.*
+import io.ktor.server.engine.*
+import io.ktor.server.netty.*
+import io.ktor.server.request.*
+import io.ktor.server.response.*
+import io.ktor.server.routing.*
+import io.ktor.server.websocket.*
+import io.ktor.websocket.*
+import java.net.InetAddress
+import java.security.KeyStore
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.*
+import kotlinx.serialization.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
+import okhttp3.tls.HeldCertificate
+
+class Server(val store: Store, val q: Qbit, val jackett: String = "") {
+    private val ks =
+        KeyStore.getInstance("PKCS12").apply {
+            val file = store.dir.resolve("identity.p12")
+            if (file.exists()) file.inputStream().use { load(it, charArrayOf()) }
+            else {
+                load(null, null)
+                val held =
+                    HeldCertificate.Builder()
+                        .commonName("Family Movies")
+                        .duration(3650, TimeUnit.DAYS)
+                        .build()
+                setKeyEntry("pc", held.keyPair.private, charArrayOf(), arrayOf(held.certificate))
+                file.outputStream().use { store(it, charArrayOf()) }
+            }
+        }
+    val cert = fingerprint(ks.getCertificate("pc") as java.security.cert.X509Certificate)
+    val migration = Migration(store, cert, ks)
+
+    private fun search(query: String): List<Release> {
+        if (jackett.isBlank()) throw Status(503)
+        val url =
+            "http://127.0.0.1:9117/api/v2.0/indexers/tamilmv/results/torznab/api"
+                .toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("apikey", jackett)
+                .addQueryParameter("t", "search")
+                .addQueryParameter("q", query)
+                .build()
+        return Catalog.torznab(http.read(Request.Builder().url(url).build()))
+    }
+
+    fun start(hostname: String, number: Int) =
+        embeddedServer(
+                Netty,
+                configure = {
+                    sslConnector(ks, "pc", { charArrayOf() }, { charArrayOf() }) {
+                        host = hostname
+                        port = number
+                    }
+                },
+            ) {
+                install(WebSockets)
+                routing {
+                    webSocket("/v1/downloads/events") {
+                        val remote = InetAddress.getByName(call.request.local.remoteHost)
+                        if (!remote.isSiteLocalAddress && !remote.isLoopbackAddress)
+                            return@webSocket
+                        val token =
+                            call.request.headers["Authorization"].orEmpty().removePrefix("Bearer ")
+                        while (isActive) {
+                            val id = store.sessionId(token) ?: break
+                            if (id in store.visitors() || store.active(id) == null) break
+                            val snapshot =
+                                withContext(Dispatchers.IO) {
+                                    synchronized(q) {
+                                        q.login()
+                                        q.snapshot()
+                                    }
+                                }
+                            if (store.active(id) == null) break
+                            send(Frame.Text(json.encodeToString(snapshot)))
+                            delay(2500)
+                        }
+                    }
+                    suspend fun ApplicationCall.runApi(path: String) {
+                        val remote = InetAddress.getByName(request.local.remoteHost)
+                        if (!remote.isSiteLocalAddress && !remote.isLoopbackAddress)
+                            return respond(HttpStatusCode.Forbidden)
+                        try {
+                            val body =
+                                if (request.httpMethod == HttpMethod.Post) {
+                                    require(
+                                        request.contentType().match(ContentType.Application.Json)
+                                    )
+                                    require((request.contentLength() ?: -1L) in 1..1048576)
+                                    receiveText()
+                                } else ""
+                            if (path == "pairings") {
+                                val access =
+                                    store.pair(json.decodeFromString(body))
+                                        ?: return respond(HttpStatusCode.Forbidden)
+                                return respondText(
+                                    json.encodeToString(access),
+                                    ContentType.Application.Json,
+                                )
+                            }
+                            if (path == "handoff")
+                                return respondText(
+                                    store.read("incoming") ?: "null",
+                                    ContentType.Application.Json,
+                                )
+                            val token =
+                                request.headers["Authorization"].orEmpty().removePrefix("Bearer ")
+                            if (path == "sessions") {
+                                val access =
+                                    store.session(token) ?: return respond(HttpStatusCode.Forbidden)
+                                return respondText(
+                                    json.encodeToString(access),
+                                    ContentType.Application.Json,
+                                )
+                            }
+                            val id =
+                                store.sessionId(token)
+                                    ?: return respond(HttpStatusCode.Unauthorized)
+                            if (
+                                store.active(id) == null ||
+                                    (id in store.visitors() && path != "sync")
+                            )
+                                return respond(HttpStatusCode.Forbidden)
+                            val data =
+                                withContext(Dispatchers.IO) {
+                                    when (path) {
+                                        "export" -> {
+                                            val links = json.decodeFromString<List<Link>>(body)
+                                            json.encodeToString(
+                                                migration.snapshot(links.first(), links.last())
+                                            )
+                                        }
+                                        "stage" ->
+                                            json.encodeToString(
+                                                migration.stage(json.decodeFromString(body))
+                                            )
+                                        "freeze" ->
+                                            json.encodeToString(
+                                                migration.freeze(json.decodeFromString(body))
+                                            )
+                                        "activate" ->
+                                            json.encodeToString(
+                                                migration.activate(json.decodeFromString(body))
+                                            )
+                                        "sync" ->
+                                            json.encodeToString(
+                                                store.sync(id, json.decodeFromString(body))
+                                            )
+                                        "search" ->
+                                            json.encodeToString(search(json.decodeFromString(body)))
+                                        "capabilities" ->
+                                            json.encodeToString(
+                                                mapOf(
+                                                    "pc" to store.pc,
+                                                    "jackett" to jackett.isNotBlank().toString(),
+                                                    "api" to "1",
+                                                )
+                                            )
+                                        "receipt" ->
+                                            store.read("request/$id/${parameters["id"]}") ?: "{}"
+                                        else ->
+                                            synchronized(q) {
+                                                q.login()
+                                                when (path) {
+                                                    "list" -> json.encodeToString(q.snapshot())
+                                                    "downloads" ->
+                                                        json.encodeToString(
+                                                            store.submit(
+                                                                q,
+                                                                json.decodeFromString(body),
+                                                                id,
+                                                            )
+                                                        )
+                                                    else -> {
+                                                        val action =
+                                                            json.decodeFromString<Action>(body)
+                                                        require(
+                                                            action.transfer.hash == parameters["id"]
+                                                        )
+                                                        json.encodeToString(store.act(q, action))
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            respondText(data, ContentType.Application.Json)
+                        } catch (_: IllegalArgumentException) {
+                            respond(HttpStatusCode.BadRequest)
+                        } catch (_: Exception) {
+                            respond(HttpStatusCode.ServiceUnavailable)
+                        }
+                    }
+                    route("/v1") {
+                        for (path in
+                            listOf(
+                                "export",
+                                "stage",
+                                "freeze",
+                                "activate",
+                                "pairings",
+                                "sessions",
+                                "sync",
+                                "search",
+                                "downloads",
+                            )) post(path) { call.runApi(path) }
+                        get("handoff") { call.runApi("handoff") }
+                        get("capabilities") { call.runApi("capabilities") }
+                        get("downloads") { call.runApi("list") }
+                        get("requests/{id}") { call.runApi("receipt") }
+                        post("downloads/{id}/actions") { call.runApi("actions") }
+                    }
+                }
+            }
+            .start(wait = false)
+}

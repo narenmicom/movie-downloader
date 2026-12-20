@@ -1,0 +1,624 @@
+package house.movies
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.net.nsd.*
+import androidx.room.*
+import androidx.security.crypto.*
+import androidx.work.*
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.*
+import kotlinx.serialization.*
+
+@Entity data class LibraryRow(@PrimaryKey val key: String, val data: String, val time: Long)
+
+@Dao
+interface LibraryRows {
+    @Query("SELECT * FROM LibraryRow WHERE `key`=:key") fun read(key: String): LibraryRow?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun write(record: LibraryRow)
+
+    @Query("DELETE FROM LibraryRow WHERE `key` LIKE 'cache/%' AND time<=:cut") fun clean(cut: Long)
+}
+
+@Database(entities = [LibraryRow::class], version = 1)
+abstract class Local : RoomDatabase() {
+    abstract fun records(): LibraryRows
+}
+
+@Serializable
+data class Destination(val id: String, val name: String, val url: String, val cert: String = "")
+
+@Serializable data class Recovery(val count: Int = 0, val next: Long = 0)
+
+@Serializable
+data class Library(
+    val first: Boolean = true,
+    val pcs: List<Destination> = emptyList(),
+    val preferred: String = "",
+    val primary: String = "",
+    val personal: List<Movie> = emptyList(),
+    val shared: Map<String, Edit> = emptyMap(),
+    val outbox: List<Edit> = emptyList(),
+    val prefs: Prefs = choices.mapValues { it.value.first() },
+    val automatic: Boolean = true,
+    val completed: Boolean = true,
+    val failures: Boolean = true,
+    val queue: List<Ticket> = emptyList(),
+    val snapshots: Map<String, Snapshot> = emptyMap(),
+    val seen: Set<String> = emptySet(),
+    val migrated: Link? = null,
+    val migration: Handoff? = null,
+    val recoveries: Map<String, Recovery> = emptyMap(),
+    val mine: Set<String> = emptySet(),
+    val peers: Sync? = null,
+) {
+    val destination
+        get() = pcs.find { it.id == preferred }
+
+    val family
+        get() =
+            shared.values
+                .filter { it.key.startsWith("movie/") && it.value.isNotEmpty() }
+                .map { json.decodeFromString<Movie>(it.value) }
+
+    fun edit(key: String, value: String): Library {
+        val edit = Edit(key, value, System.currentTimeMillis(), "local", uid())
+        return copy(
+            outbox = outbox.filterNot { it.key == key } + edit,
+            shared = merge(shared, listOf(edit)),
+        )
+    }
+}
+
+@Serializable
+data class Page(
+    val movies: List<Movie>,
+    val releases: List<Release> = emptyList(),
+    val stale: Long? = null,
+)
+
+class Repository private constructor(val context: Context) {
+    companion object {
+        private var instance: Repository? = null
+
+        @Synchronized
+        fun of(context: Context) =
+            instance ?: Repository(context.applicationContext).also { instance = it }
+    }
+
+    val state = MutableStateFlow(Library())
+    val online = MutableStateFlow(setOf<String>())
+    val problems = MutableStateFlow(mapOf<String, String>())
+    private val db =
+        Room.databaseBuilder(context, Local::class.java, "library.db").build().records()
+    private val secrets by lazy {
+        EncryptedSharedPreferences.create(
+            context,
+            "secrets",
+            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
+    private val lock = Mutex()
+    private val polling = Mutex()
+    private val submission = Mutex()
+
+    suspend fun replace(ticket: Ticket, next: Ticket?) =
+        submission.withLock {
+            change { s ->
+                require(ticket in s.queue)
+                s.copy(queue = (s.queue - ticket) + listOfNotNull(next))
+            }
+        }
+
+    private var ready = false
+
+    suspend fun change(block: (Library) -> Library) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                if (!ready) {
+                    db.read("state")?.let { state.value = json.decodeFromString(it.data) }
+                    ready = true
+                }
+                val new = block(state.value)
+                if (new != state.value) {
+                    db.write(
+                        LibraryRow("state", json.encodeToString(new), System.currentTimeMillis())
+                    )
+                    state.value = new
+                }
+                new
+            }
+        }
+
+    private fun Destination.remote() = Remote(url, cert, secrets.getString(id, "")!!)
+
+    private fun Destination.direct() =
+        Qbit(url, secrets.getString("$id/user", "")!!, secrets.getString(id, "")!!).apply {
+            login()
+        }
+
+    suspend fun connect(url: String, cert: String, user: String, secret: String, name: String) =
+        withContext(Dispatchers.IO) {
+            require(url.matches(Regex("https://[A-Za-z0-9.-]+:[0-9]{1,5}")))
+            val a =
+                if (cert.isEmpty()) {
+                    Qbit(url, user, secret).apply {
+                        login()
+                        snapshot()
+                    }
+                    Access(java.util.UUID.nameUUIDFromBytes(url.toByteArray()).toString(), secret)
+                } else Remote(url, cert).post<Login, Access>("pairings", Login(secret, name))
+            require(state.value.pcs.none { it.id == a.pc && it.cert != cert })
+            val d = Destination(a.pc, url.substringAfter("//"), url, cert)
+            check(secrets.edit().putString(d.id, a.token).putString("${d.id}/user", user).commit())
+            change { s ->
+                s.copy(
+                    first = false,
+                    pcs = s.pcs.filterNot { it.id == d.id } + d,
+                    preferred = d.id,
+                    primary = if (s.primary.isEmpty() && cert.isNotEmpty()) d.id else s.primary,
+                )
+            }
+            online.update { it + d.id }
+            d
+        }
+
+    suspend fun browse(query: String, movie: Movie? = null, page: Int = 1): Page =
+        withContext(Dispatchers.IO) {
+            val key = if (movie == null) "cache/query/$page/$query" else "cache/topic/${movie.id}"
+            val now = System.currentTimeMillis()
+            db.clean(now - WEEK)
+            val cached = db.read(key)
+            val result =
+                runCatching {
+                        if (movie == null) Page(Catalog.search(query, page))
+                        else Page(listOf(movie), Catalog.resolve(movie))
+                    }
+                    .recoverCatching {
+                        val pc = state.value.pcs.first { it.cert.isNotBlank() }
+                        val list =
+                            pc.remote()
+                                .post<String, List<Release>>("search", movie?.name ?: query)
+                                .filter { movie == null || it.movie.key == movie.key }
+                        if (movie != null) require(list.isNotEmpty())
+                        Page(list.map { it.movie }, list)
+                    }
+                    .getOrElse {
+                        if (movie == null) refreshSearchLater(context, query, page)
+                        if (cached != null)
+                            return@withContext json
+                                .decodeFromString<Page>(cached.data)
+                                .copy(stale = cached.time)
+                        throw java.io.IOException()
+                    }
+            db.write(LibraryRow(key, json.encodeToString(result), now))
+            result
+        }
+
+    private fun notifyOnce(key: String, message: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                "movies",
+                "Family downloads",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            )
+        )
+        runCatching {
+            manager.notify(
+                key.hashCode(),
+                Notification.Builder(context, "movies")
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Family Movies")
+                    .setContentText(message)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+    }
+
+    private val syncing = Mutex()
+
+    private fun Destination.link() = Link(id, cert, url)
+
+    private fun host(s: Library) = s.migrated ?: s.pcs.first { it.id == s.primary }.link()
+
+    private fun syncHost(s: Library): Remote {
+        val link = host(s)
+        val token = secrets.getString(s.primary, "")!!
+        return Remote(
+            link.url,
+            link.cert,
+            if (s.migrated == null) token
+            else secrets.getString("migrated-token", null) ?: syncToken(token),
+        )
+    }
+
+    suspend fun migrate(target: Destination) =
+        withContext(Dispatchers.IO) {
+            syncing.withLock {
+                val s = state.value
+                val current = host(s)
+                val from = s.pcs.first { it.id == current.pc }.remote()
+                val to = target.remote()
+                val proof =
+                    s.migration
+                        ?: run {
+                            val data =
+                                from.post<List<Link>, Household>(
+                                    "export",
+                                    listOf(current, target.link()),
+                                )
+                            require(data.source == current && data.target == target.link())
+                            val hash = to.post<Household, String>("stage", data)
+                            require(hash == digest(json.encodeToString(data)))
+                            from.post<Household, Handoff>("freeze", data).also { confirmed ->
+                                confirmed.verify(current.cert)
+                                require(confirmed.target == target.link())
+                                change { it.copy(migration = confirmed) }
+                            }
+                        }
+                require(
+                    proof.target == target.link() &&
+                        to.post<Handoff, String>("activate", proof) == target.id
+                )
+                follow(proof)
+            }
+        }
+
+    private suspend fun follow(proof: Handoff) {
+        val s = state.value
+        val old = host(s)
+        proof.verify(old.cert)
+        require(proof.source.pc == old.pc)
+        if (s.migrated == null)
+            check(
+                secrets
+                    .edit()
+                    .putString("migrated-token", syncToken(secrets.getString(s.primary, "")!!))
+                    .commit()
+            )
+        val next = s.copy(migrated = proof.target, migration = null)
+        val accepted = syncHost(next).post<Sync, Sync>("sync", Sync(proof.target.pc))
+        require(accepted.pc == proof.target.pc)
+        change { it.copy(migrated = proof.target, migration = null) }
+    }
+
+    private var lastDiscovery = 0L
+
+    private suspend fun discoverMigration() {
+        val s = state.value
+        if (
+            s.primary.isEmpty() ||
+                s.migration != null ||
+                System.currentTimeMillis() - lastDiscovery < 60000
+        )
+            return
+        lastDiscovery = System.currentTimeMillis()
+        val nsd = context.getSystemService(NsdManager::class.java)
+        val found = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val listener =
+            object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(t: String) {}
+
+                override fun onDiscoveryStopped(t: String) {}
+
+                override fun onStartDiscoveryFailed(t: String, e: Int) {}
+
+                override fun onStopDiscoveryFailed(t: String, e: Int) {}
+
+                override fun onServiceLost(s: NsdServiceInfo) {}
+
+                override fun onServiceFound(info: NsdServiceInfo) {
+                    nsd.resolveService(
+                        info,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(
+                                serviceInfo: NsdServiceInfo,
+                                errorCode: Int,
+                            ) {}
+
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                resolved.host
+                                    ?.takeIf { it.isSiteLocalAddress }
+                                    ?.let {
+                                        found.add("https://${it.hostAddress}:${resolved.port}")
+                                    }
+                            }
+                        },
+                    )
+                }
+            }
+        try {
+            nsd.discoverServices("_familymovies._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            delay(2500)
+        } finally {
+            runCatching { nsd.stopServiceDiscovery(listener) }
+        }
+        val known = s.pcs.filter { it.cert.isNotEmpty() }.map { it.url }
+        for (url in (known + found).distinct().take(12)) {
+            val proof =
+                runCatching {
+                        val cert = inspect(url)
+                        val handoff =
+                            Remote(url, cert).get<Handoff?>("handoff") ?: return@runCatching null
+                        require(handoff.target.cert == cert && handoff.source.pc == host(s).pc)
+                        handoff
+                    }
+                    .getOrNull() ?: continue
+            syncing.withLock { follow(proof) }
+            return
+        }
+    }
+
+    suspend fun sync(mode: String = "", invite: String = "") =
+        withContext(Dispatchers.IO) {
+            syncing.withLock {
+                val s = state.value
+                if (s.primary.isBlank()) return@withLock
+                val d = host(s)
+                val pending =
+                    s.outbox.filter {
+                        it.key.startsWith("movie/") || !s.peers?.peer.isNullOrEmpty()
+                    }
+                val result =
+                    syncHost(s)
+                        .post<Sync, Sync>(
+                            "sync",
+                            Sync(
+                                d.pc,
+                                pending,
+                                invite = invite,
+                                mode = mode,
+                                values =
+                                    if (mode == "Copy once" || mode == "Keep in sync") s.prefs
+                                    else emptyMap(),
+                            ),
+                        )
+                require(result.pc == d.pc)
+                change { current ->
+                    val left = current.outbox - s.outbox.toSet()
+                    val edits = result.edits.associateBy { it.key } + left.associateBy { it.key }
+                    val updates =
+                        edits
+                            .filterKeys { it in choices }
+                            .filter { (key, e) ->
+                                e.op != current.shared[key]?.op &&
+                                    (mode == "Accept" || result.peer.isNotEmpty())
+                            }
+                            .mapValues { it.value.value }
+                    current.copy(
+                        shared = edits,
+                        outbox = left,
+                        peers = result,
+                        prefs = current.prefs + updates,
+                    )
+                }
+            }
+        }
+
+    suspend fun action(d: Destination, t: Transfer, cmd: String) =
+        withContext(Dispatchers.IO) {
+            val a = Action(t, cmd, uid())
+            val result =
+                if (d.cert.isEmpty()) d.direct().act(a)
+                else d.remote().post<Action, Result>("downloads/${t.hash}/actions", a)
+            require(result.code == "ok")
+        }
+
+    suspend fun poll() =
+        withContext(Dispatchers.IO) {
+            if (!polling.tryLock()) return@withContext
+            try {
+                val s = change { it }
+                supervisorScope {
+                    launch {
+                        runCatching { sync() }.onFailure { runCatching { discoverMigration() } }
+                    }
+                    s.pcs.forEach { d ->
+                        launch {
+                            runCatching { refresh(d) }
+                                .onFailure { e ->
+                                    online.update { it - d.id }
+                                    problems.update {
+                                        it +
+                                            (d.id to
+                                                when ((e as? Status)?.status) {
+                                                    401,
+                                                    403 -> "Access denied · reconnect in setup"
+                                                    503 -> "PC online · check qBittorrent"
+                                                    else -> "Waiting for PC"
+                                                })
+                                    }
+                                }
+                        }
+                    }
+                }
+            } finally {
+                polling.unlock()
+            }
+        }
+
+    private suspend fun record(d: Destination, snap: Snapshot) {
+        online.update { it + d.id }
+        problems.update { it - d.id }
+        val retry = mutableListOf<Transfer>()
+        change { s ->
+            val seen = s.seen.toMutableSet()
+            val recoveries = s.recoveries.toMutableMap()
+            val now = System.currentTimeMillis()
+            for (t in snap.items) {
+                val key = "${d.id}/${t.hash}/${t.generation}"
+                if (t.group == "Completed" && seen.add(key) && s.completed)
+                    notifyOnce(key, "Finished · ${t.name}")
+                if (t.group != "Failed") {
+                    recoveries.remove(key)
+                    continue
+                }
+                if (key !in s.mine) continue
+                val recovery =
+                    recoveries[key] ?: Recovery(next = now + 30000).also { recoveries[key] = it }
+                if (!s.automatic || t.state != "error" || recovery.count >= 3) {
+                    if (seen.add("error$key") && s.failures)
+                        notifyOnce(key, "Download failed · ${t.name}")
+                } else if (recovery.next <= now) {
+                    recoveries[key] =
+                        Recovery(recovery.count + 1, now + 30000L * (2 shl recovery.count))
+                    retry.add(t)
+                }
+            }
+            s.copy(snapshots = s.snapshots + (d.id to snap), seen = seen, recoveries = recoveries)
+        }
+        for (t in retry) action(d, t, "Resume")
+    }
+
+    private val recent = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    suspend fun events(d: Destination) =
+        withContext(Dispatchers.IO) {
+            while (isActive) {
+                runCatching {
+                        d.remote().events().collect { snap ->
+                            recent[d.id] = System.currentTimeMillis()
+                            record(d, snap)
+                        }
+                    }
+                    .onFailure { if ((it as? Status)?.status == 403) return@withContext }
+                recent.remove(d.id)
+                delay(15000)
+            }
+        }
+
+    private suspend fun refresh(d: Destination) {
+        val direct = if (d.cert.isEmpty()) d.direct() else null
+        val remote = if (direct == null) d.remote() else null
+        if (
+            System.currentTimeMillis() - (recent[d.id] ?: 0) < 5000 &&
+                state.value.queue.none { it.pc == d.id }
+        )
+            return
+        val snap = direct?.snapshot() ?: remote!!.get<Snapshot>("downloads")
+        record(d, snap)
+        for (t in
+            state.value.queue.filter { it.pc == d.id && it.next <= System.currentTimeMillis() }) {
+            submission.withLock {
+                if (t !in state.value.queue) return@withLock
+                val r = direct?.submit(t) ?: remote!!.post<Ticket, Result>("downloads", t)
+                change { s ->
+                    if (t !in s.queue) return@change s
+                    val rest = s.queue - t
+                    when (r.code) {
+                        "ok" -> {
+                            val accepted = requireNotNull(r.transfer)
+                            val current = s.snapshots[d.id] ?: snap
+                            val items =
+                                if (current.items.any { it.hash == accepted.hash }) current.items
+                                else current.items + accepted
+                            s.copy(
+                                queue = rest,
+                                mine = s.mine + "${d.id}/${accepted.hash}/${accepted.generation}",
+                                snapshots = s.snapshots + (d.id to current.copy(items = items)),
+                            )
+                        }
+                        "Storage" ->
+                            s.copy(
+                                queue =
+                                    rest +
+                                        t.copy(
+                                            reason =
+                                                "Storage · need ${bytes(t.release.size)}, free ${bytes(r.free)}",
+                                            next = System.currentTimeMillis() + 60000,
+                                        )
+                            )
+                        "Duplicate" ->
+                            s.copy(
+                                queue =
+                                    rest +
+                                        t.copy(
+                                            reason = "Duplicate · ${r.transfer?.name}",
+                                            next = Long.MAX_VALUE,
+                                        )
+                            )
+                        else -> {
+                            val retry =
+                                t.failed(
+                                    System.currentTimeMillis(),
+                                    s.automatic && r.code in listOf("Pending", "Rejected"),
+                                    r.code,
+                                )
+                            if (retry.next == Long.MAX_VALUE && s.failures)
+                                notifyOnce(t.id, "${t.release.movie.name} · ${r.code}")
+                            s.copy(queue = rest + retry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun refreshSearchLater(context: Context, query: String, page: Int) {
+    if (query.length > 512) return
+    val job =
+        OneTimeWorkRequestBuilder<RefreshSearch>()
+            .setInputData(workDataOf("query" to query, "page" to page))
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            )
+            .setInitialDelay(1, TimeUnit.MINUTES)
+            .build()
+    WorkManager.getInstance(context)
+        .enqueueUniqueWork("refresh-" + digest("$page/$query"), ExistingWorkPolicy.KEEP, job)
+}
+
+class RefreshSearch(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val repo = Repository.of(applicationContext)
+        repo.change { it }
+        val page =
+            runCatching {
+                    repo.browse(
+                        inputData.getString("query").orEmpty(),
+                        page = inputData.getInt("page", 1),
+                    )
+                }
+                .getOrNull()
+        return if (page != null && page.stale == null || runAttemptCount >= 6) Result.success()
+        else Result.retry()
+    }
+}
+
+class Refresh(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val repo = Repository.of(applicationContext)
+        repo.poll()
+        return if (repo.state.value.queue.any { it.next < Long.MAX_VALUE }) Result.retry()
+        else Result.success()
+    }
+}
+
+fun schedule(context: Context, periodic: Boolean) {
+    val manager = WorkManager.getInstance(context)
+    val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    if (periodic)
+        manager.enqueueUniquePeriodicWork(
+            "family",
+            ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<Refresh>(15, TimeUnit.MINUTES)
+                .setConstraints(network)
+                .build(),
+        )
+    else
+        manager.enqueueUniqueWork(
+            "reconnect",
+            ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<Refresh>().setConstraints(network).build(),
+        )
+}
