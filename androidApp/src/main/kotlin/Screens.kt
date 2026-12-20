@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
@@ -446,11 +447,15 @@ fun App(vm: Movies, tv: Boolean) {
         if (tv && vm.screen != "Setup")
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Nav() }
         Column(Modifier.weight(1f)) {
+            val split = tv && vm.screen in listOf("Downloads", "Settings")
             key(vm.screen) {
                 Column(
                     Modifier.weight(1f)
                         .fillMaxWidth()
-                        .then(if (vm.screen == "PC library") Modifier else Modifier.verticalScroll(rememberScrollState()))
+                        .then(
+                            if (split || vm.screen == "PC library") Modifier
+                            else Modifier.verticalScroll(rememberScrollState())
+                        )
                         .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -992,6 +997,12 @@ fun Details(vm: Movies, s: Library) {
 }
 
 @Composable
+private fun ActionButtons(content: @Composable () -> Unit) {
+    if (LocalTv.current) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    else Strip { content() }
+}
+
+@Composable
 fun Pending(vm: Movies, t: Ticket) {
     Text(t.release.movie.name)
     Note(t.reason.ifEmpty { "Waiting for PC" })
@@ -1000,7 +1011,7 @@ fun Pending(vm: Movies, t: Ticket) {
             vm.repo.replace(t, replacement)
             if (replacement != null) vm.repo.poll()
         }
-    Strip {
+    ActionButtons {
         if (t.reason.startsWith("Duplicate"))
             Pill("Keep both") { update(t.copy(confirmed = true, reason = "", next = 0)) }
         else if (t.reason.isNotEmpty())
@@ -1047,7 +1058,7 @@ fun Live(vm: Movies, d: Destination, t: Transfer, files: Boolean) {
     }
     if (d.id !in online) Note("Waiting for PC · last known status")
     else
-        Strip {
+        ActionButtons {
             if (t.group == "Failed") Pill("Retry") { act("Resume") }
             else if (t.group != "Completed")
                 Pill(if (t.paused) "Resume" else "Pause") {
@@ -1078,35 +1089,68 @@ fun Live(vm: Movies, d: Destination, t: Transfer, files: Boolean) {
 }
 
 @Composable
+private fun Storage(vm: Movies, d: Destination, snapshot: Snapshot?) {
+    Note("Space available · ${bytes(snapshot?.free)}")
+    if (d.cert.isNotEmpty()) Pill("Manage storage") { vm.go("PC library", d.id) }
+}
+
+@Composable
 fun Downloads(vm: Movies, s: Library) {
+    if (LocalTv.current && s.pcs.isNotEmpty()) {
+        TvDownloads(vm, s)
+        return
+    }
     if (s.pcs.isEmpty()) Pill("Connect a computer") { vm.go("Setup") }
     Pill("Refresh") { vm.work { vm.repo.poll() } }
     s.pcs.forEach { d ->
-        val snapshot = s.snapshots[d.id]
         Heading(d.name)
-        Note("Space available · ${bytes(snapshot?.free)}")
-        if (d.cert.isNotEmpty()) Pill("Manage storage") { vm.go("PC library", d.id) }
-        listOf("Active", "Queued", "Failed", "Completed").forEach { group ->
-            var expanded by remember(d.id, group) { mutableStateOf(group != "Completed") }
-            val local =
-                s.queue.filter {
-                    it.pc == d.id && group == if (it.attempts > 0) "Failed" else "Queued"
-                }
-            val live = snapshot?.items.orEmpty().filter { it.group == group }
-            Pill("${if(expanded)"−" else "+"} $group · ${local.size+live.size}") {
-                expanded = !expanded
-            }
-            if (expanded) {
-                local.forEach { Pending(vm, it) }
-                live.forEach { Live(vm, d, it, true) }
-            }
+        Storage(vm, d, s.snapshots[d.id])
+        DownloadGroups(s, d, { Pending(vm, it) }, { Live(vm, d, it, true) })
+    }
+}
+
+@Composable
+private fun DownloadGroups(
+    s: Library,
+    d: Destination,
+    pending: @Composable (Ticket) -> Unit,
+    transfer: @Composable (Transfer) -> Unit,
+) {
+    val snapshot = s.snapshots[d.id]
+    listOf("Active", "Queued", "Failed", "Completed").forEach { group ->
+        var expanded by remember(d.id, group) { mutableStateOf(group != "Completed") }
+        val local = s.queue.filter {
+            it.pc == d.id && group == if (it.attempts > 0) "Failed" else "Queued"
+        }
+        val live = snapshot?.items.orEmpty().filter { it.group == group }
+        Pill("${if(expanded)"−" else "+"} $group · ${local.size+live.size}") {
+            expanded = !expanded
+        }
+        if (expanded) {
+            local.forEach { key(it.id) { pending(it) } }
+            live.forEach { key(it.hash, it.generation, it.added) { transfer(it) } }
         }
     }
 }
 
 @Composable
 fun Settings(vm: Movies, s: Library) {
+    if (LocalTv.current) {
+        TvSettings(vm, s)
+        return
+    }
     Heading("Devices")
+    DeviceSettings(vm, s)
+    Heading("Download preferences")
+    PreferenceSettings(vm, s)
+    Heading("Notifications")
+    NotificationSettings(vm, s)
+    Heading("Storage")
+    Pill("Manage storage") { vm.go("PC library") }
+}
+
+@Composable
+private fun DeviceSettings(vm: Movies, s: Library) {
     var switch by remember { mutableStateOf<Destination?>(null) }
     val primary = s.migrated?.pc ?: s.primary
     s.migrated?.let { Note("Family host · ${it.url}") }
@@ -1150,7 +1194,10 @@ fun Settings(vm: Movies, s: Library) {
         )
     }
     Pill("Add or reconnect") { vm.go("Setup") }
-    Heading("Download preferences")
+}
+
+@Composable
+private fun PreferenceSettings(vm: Movies, s: Library) {
     choices.forEach { (key, options) ->
         Cycle(key, s.prefs.getValue(key), options) { value ->
             vm.change { old ->
@@ -1171,7 +1218,7 @@ fun Settings(vm: Movies, s: Library) {
             peers.values
                 .filter { s.prefs[it.key] != it.value }
                 .forEach { (k, v) -> Note("$k · ${s.prefs[k]} → $v") }
-            Strip {
+            ActionButtons {
                 listOf("Accept", "Decline").forEach { cmd ->
                     Pill(cmd) { vm.work { vm.repo.sync(cmd, peers.invite) } }
                 }
@@ -1185,7 +1232,7 @@ fun Settings(vm: Movies, s: Library) {
             .filterKeys { it != peers.peer }
             .forEach { (id, name) ->
                 Text(name)
-                Strip {
+                ActionButtons {
                     listOf("Copy once", "Keep in sync").forEach { cmd ->
                         Pill(cmd) {
                             vm.work {
@@ -1197,7 +1244,10 @@ fun Settings(vm: Movies, s: Library) {
                 }
             }
     }
-    Heading("Notifications")
+}
+
+@Composable
+private fun NotificationSettings(vm: Movies, s: Library) {
     val permission =
         rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -1212,6 +1262,158 @@ fun Settings(vm: Movies, s: Library) {
     Pill("Failures · ${if(s.failures)"on" else "off"}", s.failures) {
         vm.change { it.copy(failures = !it.failures) }
     }
-    Heading("Storage")
-    Pill("Manage storage") { vm.go("PC library") }
+}
+
+private class PaneFocus {
+    val controls = FocusRequester()
+    var choice by mutableStateOf(FocusRequester.Default)
+}
+
+@Composable
+private fun TvPanes(
+    menuWeight: Float,
+    selection: Any,
+    menu: @Composable (PaneFocus) -> Unit,
+    panel: @Composable () -> Unit,
+) {
+    val focus = remember { PaneFocus() }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(
+            Modifier.weight(menuWeight)
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            menu(focus)
+        }
+        key(selection) {
+            Column(
+                Modifier.weight(1f)
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                    .onPreviewKeyEvent {
+                        if (it.key == Key.DirectionLeft && it.type == KeyEventType.KeyDown &&
+                            focus.choice != FocusRequester.Default
+                        ) {
+                            focus.choice.requestFocus()
+                            true
+                        } else false
+                    }
+                    .focusRequester(focus.controls)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                panel()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvChoice(
+    title: String,
+    selected: Boolean,
+    focus: PaneFocus,
+    select: () -> Unit,
+) {
+    val row = remember { FocusRequester() }
+    DisposableEffect(row) {
+        onDispose { if (focus.choice == row) focus.choice = FocusRequester.Default }
+    }
+    Pill(
+        title,
+        selected,
+        Modifier.fillMaxWidth()
+            .focusRequester(row)
+            .focusProperties { right = focus.controls }
+            .onFocusChanged {
+                if (it.isFocused) {
+                    focus.choice = row
+                    select()
+                }
+            },
+    ) {
+        select()
+        focus.controls.requestFocus()
+    }
+}
+
+@Composable
+private fun TvSettings(vm: Movies, s: Library) {
+    var category by remember { mutableStateOf("Devices") }
+    TvPanes(0.55f, category, { controls ->
+        listOf("Devices", "Preferences", "Notifications", "Storage").forEach { name ->
+            TvChoice(name, category == name, controls) { category = name }
+        }
+    }) {
+        when (category) {
+            "Devices" -> DeviceSettings(vm, s)
+            "Preferences" -> PreferenceSettings(vm, s)
+            "Notifications" -> NotificationSettings(vm, s)
+            "Storage" -> {
+                val pc = s.destination
+                if (pc == null) Pill("Connect a computer") { vm.go("Setup") }
+                else {
+                    Heading(pc.name)
+                    Storage(vm, pc, s.snapshots[pc.id])
+                    if (pc.cert.isEmpty()) Pill("Manage downloads") { vm.go("Downloads") }
+                }
+            }
+        }
+    }
+}
+
+private val Transfer.selectionId get() = "$hash/$generation/$added"
+
+@Composable
+private fun TvDownloads(vm: Movies, s: Library) {
+    var pcId by remember { mutableStateOf(s.preferred) }
+    var selected by remember { mutableStateOf("") }
+    val pc = s.pcs.find { it.id == pcId } ?: s.pcs.first()
+    val snapshot = s.snapshots[pc.id]
+    val request = s.queue.find { it.pc == pc.id && it.id == selected }
+    val transfer = snapshot?.items?.find { it.selectionId == selected }
+    TvPanes(1.05f, pc.id to selected, { controls ->
+        s.pcs.forEach { d ->
+            key(d.id) {
+                if (s.pcs.size > 1) {
+                    TvChoice(d.name, pc.id == d.id, controls) {
+                        pcId = d.id
+                        selected = ""
+                    }
+                }
+                DownloadGroups(
+                    s,
+                    d,
+                    pending = { ticket ->
+                        val label = if (ticket.attempts > 0) "Failed" else "Waiting on this TV"
+                        TvChoice("${ticket.release.movie.name} · $label", selected == ticket.id, controls) {
+                            pcId = d.id
+                            selected = ticket.id
+                        }
+                    },
+                    transfer = { item ->
+                        val label = if (item.group == "Queued") "Queued on PC"
+                            else "${(item.progress * 100).toInt()}% · ${item.state}"
+                        TvChoice("${item.name} · $label", pc.id == d.id && selected == item.selectionId, controls) {
+                            pcId = d.id
+                            selected = item.selectionId
+                        }
+                    },
+                )
+            }
+        }
+    }) {
+        Heading(pc.name)
+        when {
+            request != null -> Pending(vm, request)
+            transfer != null -> Live(vm, pc, transfer, true)
+            selected.isNotEmpty() -> Note("This request has changed. Select a download.")
+            else -> Note("Select a download to see its controls.")
+        }
+        HorizontalDivider()
+        Storage(vm, pc, snapshot)
+        Pill("Refresh") { vm.work { vm.repo.poll() } }
+    }
 }
