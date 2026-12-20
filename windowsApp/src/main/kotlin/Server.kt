@@ -19,7 +19,7 @@ import okhttp3.tls.HeldCertificate
 class Server(
     val store: Store,
     val q: Qbit,
-    val jackett: String = "",
+    private val jackettKey: () -> String = { "" },
     private val library: MovieLibrary? = null,
 ) {
     private val ks =
@@ -169,13 +169,13 @@ class Server(
                                             )
                                         "search" ->
                                             json.encodeToString(
-                                                Jackett(jackett).search(json.decodeFromString(body))
+                                                Jackett(jackettKey()).search(json.decodeFromString(body))
                                             )
                                         "capabilities" ->
                                             json.encodeToString(
                                                 mapOf(
                                                     "pc" to store.pc,
-                                                    "jackett" to jackett.isNotBlank().toString(),
+                                                    "jackett" to jackettKey().isNotBlank().toString(),
                                                     "api" to "1",
                                                     "needsFolder" to (library?.needsFolder == true).toString(),
                                                 )

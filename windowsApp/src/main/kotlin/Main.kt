@@ -12,7 +12,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.sun.jna.platform.win32.Crypt32Util
 import java.io.File
-import java.net.*
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.time.Instant
 import javax.jmdns.*
 import javax.swing.JFileChooser
@@ -105,8 +107,6 @@ fun main(args: Array<String>) {
                 delay(86400000)
             }
         }
-        var checking by remember { mutableStateOf(false) }
-        var jackettStatus by remember { mutableStateOf("") }
         var pin by remember { mutableStateOf("") }
         var cert by remember { mutableStateOf("") }
         var running by remember { mutableStateOf(false) }
@@ -124,6 +124,14 @@ fun main(args: Array<String>) {
                 }
                 .onFailure { warning = "Sign-in startup requires the installed Windows app." }
         }
+        fun updateConfig(change: (Config) -> Config) {
+            // A paired phone can choose the movie folder while Jackett setup finishes.
+            synchronized(config) {
+                val updated = change(c)
+                saveConfig(updated)
+                c = updated
+            }
+        }
         var movies by remember { mutableStateOf<MovieLibrary?>(null) }
         fun connect() {
             if (busy || running) return
@@ -134,9 +142,7 @@ fun main(args: Array<String>) {
                         withContext(Dispatchers.IO) {
                             require(windows)
                             val library = MovieLibrary(values.folder, movieFolders()) { folder ->
-                                val updated = values.copy(folder = folder)
-                                saveConfig(updated)
-                                c = updated
+                                updateConfig { it.copy(folder = folder) }
                             }
                             val q =
                                 Qbit(
@@ -161,7 +167,7 @@ fun main(args: Array<String>) {
                                     ?.takeIf { it.isUp }
                                     ?.let { privateAddress(it.inetAddresses.toList()) }
                             saveConfig(values)
-                            val server = Server(store, q, values.key, library)
+                            val server = Server(store, q, { c.key }, library)
                             var ip = requireNotNull(address())
                             var engine = server.start(ip.hostAddress, 9443)
                             cert = server.cert
@@ -315,8 +321,6 @@ fun main(args: Array<String>) {
                                 }
                             }
                             Text(status)
-                            if (running && c.key.isNotBlank())
-                                Text("Jackett · TamilMV fallback configured")
                             if (warning.isNotEmpty())
                                 Text(warning, color = MaterialTheme.colorScheme.error)
                             if (!running) {
@@ -377,24 +381,7 @@ fun main(args: Array<String>) {
                                 }) {
                                     Text("Choose family folder")
                                 }
-                                Text(
-                                    "Optional search fallback · Configure TamilMV in local Jackett on port 9117"
-                                )
-                                TextButton({
-                                    java.awt.Desktop.getDesktop()
-                                        .browse(URI("https://github.com/Jackett/Jackett/releases"))
-                                }) {
-                                    Text("Get Jackett")
-                                }
-                                OutlinedTextField(
-                                    c.key,
-                                    {
-                                        c = c.copy(key = it.trim())
-                                        jackettStatus = ""
-                                    },
-                                    label = { Text("Jackett API key") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                )
+                                Text("After connecting, you can install Jackett for optional search fallback.")
                                 Button({ connect() }, enabled = windows && !busy) {
                                     Text(if (busy) "Checking…" else "Test and connect")
                                 }
@@ -458,36 +445,9 @@ fun main(args: Array<String>) {
                                     Text("Connection help")
                                 }
                             }
-                            Row {
-                                TextButton({
-                                    runCatching {
-                                            java.awt.Desktop.getDesktop()
-                                                .browse(URI("http://127.0.0.1:9117/"))
-                                        }
-                                        .onFailure {
-                                            jackettStatus =
-                                                "Open Jackett at 127.0.0.1 on port 9117."
-                                        }
-                                }) {
-                                    Text("Open Jackett dashboard")
-                                }
-                                TextButton(
-                                    {
-                                        val key = c.key
-                                        checking = true
-                                        scope.launch {
-                                            val result =
-                                                withContext(Dispatchers.IO) { Jackett(key).check() }
-                                            if (c.key == key) jackettStatus = result
-                                            checking = false
-                                        }
-                                    },
-                                    enabled = c.key.isNotBlank() && !checking,
-                                ) {
-                                    Text(if (checking) "Checking…" else "Test Jackett")
-                                }
+                            if (running) {
+                                JackettPanel(c.key) { key -> updateConfig { it.copy(key = key) } }
                             }
-                            if (jackettStatus.isNotBlank()) Text(jackettStatus)
                             Text("Daily backups · Watchlist and preference recovery")
                             backups.forEach { f -> TextButton({ restore = f }) { Text(f.name) } }
                             restore?.let { f ->
