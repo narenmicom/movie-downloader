@@ -16,7 +16,12 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.*
 import okhttp3.tls.HeldCertificate
 
-class Server(val store: Store, val q: Qbit, val jackett: String = "") {
+class Server(
+    val store: Store,
+    val q: Qbit,
+    val jackett: String = "",
+    private val library: MovieLibrary? = null,
+) {
     private val ks =
         KeyStore.getInstance("PKCS12").apply {
             val file = store.dir.resolve("identity.p12")
@@ -128,6 +133,14 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                             val data =
                                 withContext(Dispatchers.IO) {
                                     when (path) {
+                                        "library" -> json.encodeToString(checkNotNull(library).list())
+                                        "library/delete" ->
+                                            json.encodeToString(checkNotNull(library).delete(json.decodeFromString(body)))
+                                        "library/folder" -> {
+                                            val movies = checkNotNull(library)
+                                            movies.choose(json.decodeFromString(body))
+                                            json.encodeToString(movies.list())
+                                        }
                                         "completions" ->
                                             json.encodeToString(
                                                 store.acknowledge(id, json.decodeFromString(body))
@@ -164,6 +177,7 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                                                     "pc" to store.pc,
                                                     "jackett" to jackett.isNotBlank().toString(),
                                                     "api" to "1",
+                                                    "needsFolder" to (library?.needsFolder == true).toString(),
                                                 )
                                             )
                                         "receipt" ->
@@ -206,6 +220,8 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                     route("/v1") {
                         for (path in
                             listOf(
+                                "library/delete",
+                                "library/folder",
                                 "export",
                                 "stage",
                                 "freeze",
@@ -217,6 +233,7 @@ class Server(val store: Store, val q: Qbit, val jackett: String = "") {
                                 "search",
                                 "downloads",
                             )) post(path) { call.runApi(path) }
+                        get("library") { call.runApi("library") }
                         get("handoff") { call.runApi("handoff") }
                         get("capabilities") { call.runApi("capabilities") }
                         get("downloads") { call.runApi("list") }

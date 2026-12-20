@@ -71,7 +71,14 @@ class EmulatorBridge {
                                 profile.usableSpace
                             }
                         }
-                    val api = Server(store, q)
+                    val movies = dir.canonicalFile.resolve("Movies").apply { mkdir() }
+                    val large = movies.resolve("Library.Sample.2026.mkv").apply { writeText("large") }
+                    val small = movies.resolve("nested/Library.Sample.2026.mkv").apply {
+                        parentFile.mkdir()
+                        writeText("one")
+                    }
+                    val library = MovieLibrary("", listOf(movies)) {}
+                    val api = Server(store, q, library = library)
                     val pin = store.issue()
                     fun phase(name: String) {
                         val out =
@@ -103,11 +110,14 @@ class EmulatorBridge {
                     val server = api.start("127.0.0.1", 19443)
                     try {
                         phase("pair")
+                        phase("library")
+                        assertFalse(large.exists())
+                        assertEquals("one", small.readText())
                     } finally {
                         server.stop(100, 1000)
                     }
                     phase("offline")
-                    val restarted = Server(store, api.q).start("127.0.0.1", 19443)
+                    val restarted = Server(store, api.q, library = library).start("127.0.0.1", 19443)
                     try {
                         phase("restart")
                         if (profile == null) {

@@ -82,12 +82,15 @@ class Movies(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var libraryPc by mutableStateOf("")
     var screen by mutableStateOf("")
     var previous by mutableStateOf("Home")
     var query by mutableStateOf("")
     var submitted by mutableStateOf("")
     var lastHome = 0L
     var home by mutableStateOf<Page?>(null)
+    var localMovies by mutableStateOf<List<MovieFile>>(emptyList())
+    var localStatus by mutableStateOf("")
     var results by mutableStateOf<Page?>(null)
     var details by mutableStateOf<Page?>(null)
     var movie by mutableStateOf<Movie?>(null)
@@ -128,7 +131,8 @@ class Movies(app: Application) : AndroidViewModel(app) {
         work { repo.change(block) }
     }
 
-    fun go(to: String) {
+    fun go(to: String, pc: String = "") {
+        libraryPc = pc
         searchJob?.cancel()
         message = ""
         screen = to
@@ -140,7 +144,10 @@ class Movies(app: Application) : AndroidViewModel(app) {
                     System.currentTimeMillis() - lastHome > 600000)
         )
             fetch()
-        if (to == "Search" && submitted.isNotEmpty() && results == null) fetch()
+        if (to == "Search" && submitted.isNotEmpty()) {
+            if (results == null) fetch()
+            else searchJob = viewModelScope.launch { checkLibrary() }
+        }
     }
 
     fun back() {
@@ -168,11 +175,35 @@ class Movies(app: Application) : AndroidViewModel(app) {
             chosen = data.releases.filter { it.matches(prefs) }.maxByOrNull { it.rank(prefs) }
     }
 
+    private suspend fun checkLibrary() {
+        localMovies = emptyList()
+        val pc = repo.state.value.destination
+        if (pc == null) {
+            localStatus = "Connect a PC to check for existing copies."
+            return
+        }
+        if (pc.cert.isEmpty()) {
+            localStatus = "PC library unavailable on a direct connection."
+            return
+        }
+        localStatus = "Checking ${pc.name}…"
+        val library = runCatching { repo.pcLibrary(pc) }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        localMovies = library?.matches(submitted).orEmpty()
+        localStatus = when {
+            library == null -> "Library unavailable on ${pc.name}."
+            library.folder.isEmpty() -> "Choose a folder in PC library to check for existing copies."
+            localMovies.isEmpty() -> "No matching files on ${pc.name}."
+            else -> "On ${pc.name}"
+        }
+    }
+
     fun fetch() {
         searchJob?.cancel()
         val target = screen
         searchJob =
             viewModelScope.launch {
+                if (target == "Search") checkLibrary()
                 var wait = 15000L
                 while (isActive) {
                     loading = true
@@ -388,7 +419,9 @@ fun App(vm: Movies, tv: Boolean) {
             dismissButton = { TextButton({ vm.upgrade = null }) { Text("Later") } },
         )
     }
-    val tabs = listOf("Home", "Search", "Downloads", "Settings")
+    val tabs = listOf("Home", "Search", "Downloads", "PC library", "Settings")
+    val destination = if (vm.screen == "PC library" && vm.libraryPc.isNotEmpty())
+        s.pcs.find { it.id == vm.libraryPc } else s.destination
     @Composable
     fun Nav() {
         val homeFocus = remember { FocusRequester() }
@@ -417,7 +450,7 @@ fun App(vm: Movies, tv: Boolean) {
                 Column(
                     Modifier.weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .then(if (vm.screen == "PC library") Modifier else Modifier.verticalScroll(rememberScrollState()))
                         .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -432,7 +465,7 @@ fun App(vm: Movies, tv: Boolean) {
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                         )
-                    s.destination?.let { d ->
+                    destination?.let { d ->
                         Text(
                             "●  ${d.name}  ·  ${if(d.id in online)"Online" else errors[d.id] ?: "Connecting"}",
                             color = if (d.id in online) mint else muted,
@@ -495,6 +528,7 @@ fun App(vm: Movies, tv: Boolean) {
                             }
                         "Details" -> Details(vm, s)
                         "Downloads" -> Downloads(vm, s)
+                        "PC library" -> key(destination) { LibraryScreen(vm, destination) }
                         "Settings" -> Settings(vm, s)
                     }
                 }
@@ -502,7 +536,11 @@ fun App(vm: Movies, tv: Boolean) {
             if (!tv && vm.screen != "Setup")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     tabs.forEach { tab ->
-                        TextButton({ vm.go(tab) }, contentPadding = PaddingValues(3.dp)) {
+                        TextButton(
+                            { vm.go(tab) },
+                            Modifier.weight(if (tab == "Downloads" || tab == "PC library") 1.3f else 1f),
+                            contentPadding = PaddingValues(1.dp),
+                        ) {
                             Text(
                                 tab,
                                 color = if (vm.screen == tab) mint else muted,
@@ -716,14 +754,15 @@ fun Setup(vm: Movies, tv: Boolean) {
                 busy = true
                 vm.work {
                     try {
-                        vm.repo.connect(
-                            url,
-                            cert,
-                            user,
-                            secret,
-                            if (tv) "Android TV" else Build.MODEL,
-                            prefer = prefer || vm.pending != null,
-                        )
+                        val connected =
+                            vm.repo.connect(
+                                url,
+                                cert,
+                                user,
+                                secret,
+                                if (tv) "Android TV" else Build.MODEL,
+                                prefer = prefer || vm.pending != null,
+                            )
                         if (
                             Build.VERSION.SDK_INT >= 33 &&
                                 library.pcs.size <= 1 &&
@@ -732,7 +771,10 @@ fun Setup(vm: Movies, tv: Boolean) {
                             permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         val release = vm.pending
                         vm.pending = null
-                        vm.go(if (release == null) "Home" else "Details")
+                        val needsFolder = connected.cert.isNotEmpty() &&
+                            runCatching { vm.repo.needsFolder(connected) }.getOrDefault(false)
+                        if (needsFolder) vm.go("PC library", connected.id)
+                        else vm.go(if (release == null) "Home" else "Details")
                         if (release != null) vm.enqueue(release)
                     } finally {
                         busy = false
@@ -803,6 +845,11 @@ fun Search(vm: Movies, s: Library) {
             vm.sort = it
         }
         Pill("Clear") { vm.filters = emptyMap() }
+    }
+    if (vm.localStatus.isNotEmpty()) {
+        if (vm.localMovies.isEmpty()) Note(vm.localStatus) else Heading(vm.localStatus)
+        vm.localMovies.forEach { file -> Column { FileDetails(file) } }
+        if (!vm.localStatus.startsWith("Checking ")) Heading("Torrent results")
     }
     val data = vm.results ?: return
     Cached(data)
@@ -977,7 +1024,9 @@ fun Pending(vm: Movies, t: Ticket) {
                 update(Ticket(uid(), t.pc, smaller))
             }
         else if (vm.screen == "Downloads") Pill("Compare versions") { vm.open(t.release.movie) }
-        Pill("Manage storage") { vm.go("Downloads") }
+    }
+    if (t.reason.startsWith("Storage") || t.reason.startsWith("Choose a folder")) {
+        Pill("Manage storage") { vm.go("PC library", t.pc) }
     }
 }
 
@@ -1036,6 +1085,7 @@ fun Downloads(vm: Movies, s: Library) {
         val snapshot = s.snapshots[d.id]
         Heading(d.name)
         Note("Space available · ${bytes(snapshot?.free)}")
+        if (d.cert.isNotEmpty()) Pill("Manage storage") { vm.go("PC library", d.id) }
         listOf("Active", "Queued", "Failed", "Completed").forEach { group ->
             var expanded by remember(d.id, group) { mutableStateOf(group != "Completed") }
             val local =
@@ -1163,5 +1213,5 @@ fun Settings(vm: Movies, s: Library) {
         vm.change { it.copy(failures = !it.failures) }
     }
     Heading("Storage")
-    Pill("Manage downloads") { vm.go("Downloads") }
+    Pill("Manage storage") { vm.go("PC library") }
 }

@@ -48,6 +48,15 @@ class RemoteTest {
             }
         }
         ui.onNodeWithText("Search").assertIsFocused()
+        repeat(2) { device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN) }
+        ui.onNodeWithText("PC library").assertIsFocused()
+        device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.waitUntil(10000) {
+            listOf("Refresh", "Connect a computer").any {
+                ui.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        repeat(2) { device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP) }
         device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("More filters").assertExists()
     }

@@ -22,10 +22,16 @@ Use JDK 17 with the Android SDK (platform 35 and build tools 35). Set ANDROID_HO
 ## Companion setup
 
 1. Install and open qBittorrent separately. Automatic setup is opt-in and requires the standard Windows installation, a stopped process and a profile with no Web UI settings. It saves a backup next to the INI, creates a random login and restricts the Web UI to loopback. For an existing Web UI, use manual setup with the local port and credentials.
-2. Choose a dedicated family directory. The companion sets the save path per new transfer. Changes to this folder take effect after restarting the companion. Use `--setup` at launch to edit connection settings.
+2. Choose a dedicated family directory on Windows, or pair first and choose one of the suggested Family Movies folders in **PC library** on Android. New requests wait for a folder. Windows can change the folder for future transfers at any time. Use `--setup` at launch to edit connection settings.
 3. Optional fallback uses an independently installed Jackett with TamilMV enabled and a local API key. Use **Open Jackett dashboard** to configure the indexer and **Test Jackett** to check its search capability without sending a movie query. This check does not guarantee upstream availability. The companion links to the installer. Jackett must be reachable on 127.0.0.1 port 9117. Only magnet-bearing results are usable.
 4. Allow TCP 9443 and local DNS-SD on the private network only. Do not forward ports. Compare the entire SHA-256 fingerprint shown on both devices before submitting the two-minute PIN. Five failed guesses close pairing. Saved connections pin the certificate. When the IP changes on the same network adapter, the companion rebinds and advertises the new private IPv4 address. Android checks the saved certificate and PC identity before updating the address. If discovery is blocked, reconnect in setup. Direct connections keep the address you entered.
 5. Keep the tray process running for sync, queued submissions and notifications. Adding another PC keeps the preferred download destination unless you select the new PC for future downloads. The first paired PC hosts family data. Settings can move it to a second paired PC with empty household data. Keep both online until activation. If interrupted after the source freezes, retry the same destination. Transferred identities get sync access only. Revoke migrated devices on the new host.
+
+## PC library
+
+Open **PC library** or **Manage storage** to see video files in the selected companion’s folder and its subfolders, largest first. Search checks these filenames before querying the catalog. Direct qBittorrent connections only support transfer management.
+
+Paired devices can permanently delete individual files here, including manually copied movies. Check the filename and folder before confirming. This deletes the selected file only. Use Downloads to manage the associated qBittorrent transfer.
 
 ## Missed completions
 
@@ -35,7 +41,7 @@ The companion checks family transfers every 15 seconds while running and records
 
 Android uses Room for durable state, cached pages and the edit outbox, with Keystore-backed encrypted preferences for credentials. WorkManager handles deferred checks. The companion uses SQLite under the current user's LocalAppData, Windows DPAPI for the connection configuration and a local PKCS12 server identity. Protect the entire directory. Seven verified daily snapshots rotate locally. Restore imports shared watchlist and preference records only, preserving current device authorization, receipts and PC role. It rejects snapshots from another migration epoch.
 
-A family tag, per-transfer generation, movie tag and hash distinguish ownership. Cancellation keeps data. Deletion requires explicit confirmation from Downloads. qBittorrent has no atomic compare-and-delete operation. Do not manually reassign tags, replace torrents or reuse the family directory for personal data while commands are in flight.
+A family tag, per-transfer generation, movie tag and hash distinguish ownership. Cancellation keeps data. Deleting an entire transfer and its files requires explicit confirmation in Downloads. qBittorrent has no atomic compare-and-delete operation. Do not manually reassign tags, replace torrents or reuse the family directory for personal data while commands are in flight.
 
 ## Tests and release gates
 

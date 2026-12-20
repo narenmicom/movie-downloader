@@ -27,6 +27,18 @@ class RulesTest {
     }
 
     @Test
+    fun librarySearchUsesNamesAndKnownYears() {
+        val original = MovieFile("The.Sample.1998.mkv", "A", 10, "1")
+        val remake = MovieFile("The Sample (2026) Tamil.mp4", "B", 9, "2")
+        val unknown = MovieFile("The_Sample.mkv", "C", 8, "3")
+        val library = PcLibrary(files = listOf(original, remake, unknown))
+        assertEquals(listOf(remake, unknown), library.matches("the sample 2026"))
+        assertEquals(library.files, library.matches("The Sample"))
+        assertTrue(library.matches("Missing").isEmpty())
+        assertTrue(library.matches(" ").isEmpty())
+    }
+
+    @Test
     fun queueRestart() {
         val t = Ticket("one", "A", release)
         val copy =

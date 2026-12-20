@@ -1,17 +1,72 @@
 package house.movies
 
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
 import org.junit.*
 
 /** Opt-in, driven by EmulatorBridge on a disposable emulator across two processes. */
 class HandoffTest {
+    @get:Rule val ui = createEmptyComposeRule()
+
+    private fun library(repo: Repository) {
+        val name = "Library.Sample.2026.mkv"
+        fun waitFor(label: String, count: Int = 1) {
+            ui.waitUntil(15000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().size == count }
+        }
+        ActivityScenario.launch(Phone::class.java).use {
+            waitFor("PC library")
+            ui.onNodeWithText("PC library").performClick()
+            waitFor("Choose a movie folder")
+            ui.onNode(hasText("Movies", substring = true) and hasClickAction()).performClick()
+            waitFor(name, 2)
+            ui.onAllNodesWithText("Delete file")[0].performClick()
+            ui.onNodeWithText("Cancel").performClick()
+            waitFor(name, 2)
+            ui.onAllNodesWithText("Delete file")[0].performClick()
+            ui.onNodeWithText("Delete permanently").performClick()
+            waitFor(name)
+            ui.onNodeWithText("3 bytes").assertExists()
+            ui.onNodeWithText("Settings").performClick()
+            ui.onNodeWithText("Manage storage").performScrollTo().performClick()
+            waitFor(name)
+            ui.onNodeWithText("Search").performClick()
+            ui.onNode(hasSetTextAction()).performTextInput("Library Sample 2026")
+            ui.onNode(hasText("Search") and hasAnySibling(hasText("Releases"))).performClick()
+            waitFor(name)
+            ui.onNodeWithText("Torrent results").assertExists()
+
+            val before = repo.state.value
+            val offline = before.pcs.single().copy(
+                id = uid(), name = "Other PC", url = "https://127.0.0.1:19444"
+            )
+            runBlocking { repo.change { it.copy(pcs = it.pcs + offline) } }
+            try {
+                ui.onNodeWithText("Settings").performClick()
+                ui.onNodeWithText(offline.name).performClick()
+                ui.waitUntil(5000) { repo.state.value.preferred == offline.id }
+                ui.onNodeWithText("PC library").performClick()
+                waitFor("Library unavailable. Check the companion and movie folder.")
+                ui.onNodeWithText(name).assertDoesNotExist()
+                ui.onNodeWithText("Search").performClick()
+                waitFor("Library unavailable on Other PC.")
+                ui.onNodeWithText(name).assertDoesNotExist()
+                ui.onNodeWithText("Torrent results").assertExists()
+            } finally {
+                runBlocking { repo.change { it.copy(pcs = before.pcs, preferred = before.preferred) } }
+            }
+        }
+    }
+
     @Test
     fun handoff() {
         val args = InstrumentationRegistry.getArguments()
         Assume.assumeNotNull(args.getString("phase"))
         val phase = args.getString("phase")!!
         val repo = Repository.of(InstrumentationRegistry.getInstrumentation().targetContext)
+        if (phase == "library") return library(repo)
         runBlocking {
             val before = repo.change { it }
             if (phase == "pair") {

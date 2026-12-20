@@ -34,6 +34,7 @@ class Qbit(
     private val user: String,
     private val password: String,
     private val folder: String = "",
+    private val libraryFolder: (() -> java.io.File?)? = null,
     private val space: (() -> Long)? = null,
 ) {
     private var cookie = ""
@@ -91,7 +92,8 @@ class Qbit(
     }
 
     private fun free() =
-        space?.invoke()
+        if (libraryFolder != null) libraryFolder.invoke()?.usableSpace
+        else space?.invoke()
             ?: get("sync/maindata?rid=0")
                 .jsonObject["server_state"]
                 ?.jsonObject
@@ -115,15 +117,18 @@ class Qbit(
                 ?.let {
                     return Result("Duplicate", transfer = it)
                 }
-        val available = free()
+        val destination = libraryFolder?.invoke()
+        if (libraryFolder != null && destination == null) return Result("Folder")
+        val savePath = destination?.path ?: folder
+        val available = destination?.usableSpace ?: free()
         if (available != null && (r.size ?: 0) > available) return Result("Storage", available)
         val body =
             MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("urls", r.magnet)
                 .addFormDataPart("tags", "$FAMILY,$tag,gen-${uid()}")
-        if (folder.isNotBlank())
-            body.addFormDataPart("savepath", folder).addFormDataPart("autoTMM", "false")
+        if (savePath.isNotBlank())
+            body.addFormDataPart("savepath", savePath).addFormDataPart("autoTMM", "false")
         val response = http.read(request("torrents/add").post(body.build()).build()).trim()
         // qBittorrent 5.2 reports counts as JSON. An ambiguous acknowledgement still needs a hash
         // lookup.

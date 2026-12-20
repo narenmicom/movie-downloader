@@ -24,7 +24,7 @@ data class Config(
     val user: String = "",
     val password: String = "",
     val port: String = "8080",
-    val folder: String = File(System.getProperty("user.home"), "Videos/Family Movies").path,
+    val folder: String = "",
     val key: String = "",
 )
 
@@ -124,6 +124,7 @@ fun main(args: Array<String>) {
                 }
                 .onFailure { warning = "Sign-in startup requires the installed Windows app." }
         }
+        var movies by remember { mutableStateOf<MovieLibrary?>(null) }
         fun connect() {
             if (busy || running) return
             busy = true
@@ -132,22 +133,18 @@ fun main(args: Array<String>) {
                 runCatching {
                         withContext(Dispatchers.IO) {
                             require(windows)
-                            val folder = File(values.folder)
-                            require(
-                                folder.isAbsolute &&
-                                    folder.parentFile != null &&
-                                    (folder.isDirectory || folder.mkdirs()) &&
-                                    folder.canWrite()
-                            )
+                            val library = MovieLibrary(values.folder, movieFolders()) { folder ->
+                                val updated = values.copy(folder = folder)
+                                saveConfig(updated)
+                                c = updated
+                            }
                             val q =
                                 Qbit(
                                     "http://127.0.0.1:${values.port.toInt()}",
                                     values.user,
                                     values.password,
-                                    folder.path,
-                                ) {
-                                    folder.usableSpace
-                                }
+                                    libraryFolder = library::root,
+                                )
                             q.login()
                             q.snapshot()
                             val adapter =
@@ -164,17 +161,18 @@ fun main(args: Array<String>) {
                                     ?.takeIf { it.isUp }
                                     ?.let { privateAddress(it.inetAddresses.toList()) }
                             saveConfig(values)
-                            val server = Server(store, q, values.key)
+                            val server = Server(store, q, values.key, library)
                             var ip = requireNotNull(address())
                             var engine = server.start(ip.hostAddress, 9443)
                             cert = server.cert
+                            movies = library
                             running = true
                             scope.launch(Dispatchers.IO) {
                                 // Keep the chosen adapter. Never fall back to a wildcard listener
                                 // or another network.
                                 while (isActive) {
                                     status =
-                                        "Connected  •  https://${ip.hostAddress}:9443  •  ${bytes(folder.usableSpace)} free"
+                                        "Connected  •  https://${ip.hostAddress}:9443"
                                     var dns: JmDNS? = null
                                     try {
                                         runCatching {
@@ -367,13 +365,14 @@ fun main(args: Array<String>) {
                                     label = { Text("Password") },
                                     visualTransformation = PasswordVisualTransformation(),
                                 )
-                                Text(c.folder)
-                                Button({
+                                if (c.folder.isNotEmpty()) Text(c.folder)
+                                else Button({
                                     val fc =
                                         JFileChooser().apply {
                                             fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                                         }
-                                    if (fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION)
+                                    if (fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION &&
+                                        validFolder(fc.selectedFile))
                                         c = c.copy(folder = fc.selectedFile.path)
                                 }) {
                                     Text("Choose family folder")
@@ -432,7 +431,8 @@ fun main(args: Array<String>) {
                                             else "Last seen ${Instant.ofEpochMilli(d.last)}"
                                         )
                                     }
-                                Text("Family folder · ${c.folder}")
+                                val currentFolder = c.folder
+                                Text(currentFolder.ifEmpty { "Choose a folder here or in PC library on Android." })
                                 TextButton({
                                     val chooser =
                                         JFileChooser().apply {
@@ -441,15 +441,14 @@ fun main(args: Array<String>) {
                                     if (
                                         chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION
                                     ) {
-                                        val folder = chooser.selectedFile
-                                        if (folder.parentFile != null && folder.canWrite()) {
-                                            saveConfig(c.copy(folder = folder.absolutePath))
-                                            warning =
-                                                "Restart the companion to use this folder for future downloads."
+                                        runCatching {
+                                            checkNotNull(movies).set(currentFolder, chooser.selectedFile)
+                                        }.onFailure {
+                                            warning = "Folder changed or unavailable. Check the current folder."
                                         }
                                     }
                                 }) {
-                                    Text("Change folder for future downloads")
+                                    Text(if (currentFolder.isEmpty()) "Choose family folder" else "Change folder for future downloads")
                                 }
                                 TextButton({
                                     show = true

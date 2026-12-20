@@ -141,6 +141,20 @@ class Repository private constructor(val context: Context) {
 
     private fun Destination.remote() = Remote(url, cert, secrets.getString(id, "")!!)
 
+    suspend fun deleteMovie(pc: Destination, id: String) =
+        withContext(Dispatchers.IO) { pc.remote().post<String, Result>("library/delete", id) }
+
+    suspend fun needsFolder(pc: Destination) =
+        withContext(Dispatchers.IO) {
+            pc.remote().get<Map<String, String>>("capabilities")["needsFolder"] == "true"
+        }
+
+    suspend fun pcLibrary(pc: Destination, choice: String? = null): PcLibrary =
+        withContext(Dispatchers.IO) {
+            if (choice == null) pc.remote().get<PcLibrary>("library")
+            else pc.remote().post<String, PcLibrary>("library/folder", choice)
+        }
+
     private fun Destination.direct() =
         Qbit(url, secrets.getString("$id/user", "")!!, secrets.getString(id, "")!!).apply {
             login()
@@ -643,6 +657,8 @@ class Repository private constructor(val context: Context) {
                                 snapshots = s.snapshots + (d.id to current.copy(items = items)),
                             )
                         }
+                        "Folder" ->
+                            s.copy(queue = rest + t.copy(reason = "Choose a folder in PC library"))
                         "Storage" ->
                             s.copy(
                                 queue =

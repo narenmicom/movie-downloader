@@ -148,6 +148,32 @@ data class Snapshot(
     val completions: Map<String, String>? = null,
 )
 
+@Serializable
+data class PcLibrary(
+    val folder: String = "",
+    val choices: List<String> = emptyList(),
+    val free: Long? = null,
+    val files: List<MovieFile> = emptyList(),
+)
+
+@Serializable
+data class MovieFile(val name: String, val folder: String, val size: Long, val id: String?)
+
+private val separators = Regex("""[^\p{L}\p{M}\p{N}]+""")
+private val yearToken = Regex("""(?:19|20)\d{2}""")
+
+fun PcLibrary.matches(query: String): List<MovieFile> {
+    val words = query.lowercase().split(separators).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return emptyList()
+    val year = words.lastOrNull()?.takeIf { words.size > 1 && yearToken.matches(it) }
+    val title = (if (year == null) words else words.dropLast(1)).joinToString(" ")
+    return files.filter { file ->
+        val name = file.name.substringBeforeLast('.').lowercase().replace(separators, " ")
+        val years = name.split(' ').filter { yearToken.matches(it) }
+        title in name && (year == null || years.isEmpty() || year in years)
+    }
+}
+
 @Serializable data class Action(val transfer: Transfer, val command: String, val operation: String)
 
 @Serializable data class Login(val pin: String, val name: String)
