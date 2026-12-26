@@ -11,15 +11,18 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 class UpdateTest {
     private fun client(body: (HttpUrl) -> ByteArray) =
-        http.newBuilder().addInterceptor { call ->
-            Response.Builder()
-                .request(call.request())
-                .protocol(Protocol.HTTP_1_1)
-                .code(200)
-                .message("OK")
-                .body(body(call.request().url).toResponseBody())
-                .build()
-        }.build()
+        http
+            .newBuilder()
+            .addInterceptor { call ->
+                Response.Builder()
+                    .request(call.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body(call.request().url).toResponseBody())
+                    .build()
+            }
+            .build()
 
     @Test
     fun discoveryAndDismissalOnlyReadReleaseMetadata() = runBlocking {
@@ -27,7 +30,8 @@ class UpdateTest {
             val requests = mutableListOf<HttpUrl>()
             val mock = client { url ->
                 requests.add(url)
-                val asset = "https://github.com/narenmicom/movie-downloader/releases/download/${platform}-v99.0.0/FamilyMovies-99.0.0.$ext"
+                val asset =
+                    "https://github.com/narenmicom/movie-downloader/releases/download/${platform}-v99.0.0/FamilyMovies-99.0.0.$ext"
                 """[{"draft":false,"prerelease":false,"tag_name":"${platform}-v99.0.0",
                     "assets":[{"browser_download_url":"$asset"},{"browser_download_url":"$asset.sig"}]}]"""
                     .toByteArray()
@@ -45,12 +49,13 @@ class UpdateTest {
     fun onlyVerifiedInstallersReplaceTheCachedFile() {
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val original = "synthetic installer".toByteArray()
-        val signature = Signature.getInstance("SHA256withRSA").run {
-            initSign(pair.private)
-            update("family-movies/apk/1.2.3\n".toByteArray())
-            update(original)
-            Base64.getEncoder().encode(sign())
-        }
+        val signature =
+            Signature.getInstance("SHA256withRSA").run {
+                initSign(pair.private)
+                update("family-movies/apk/1.2.3\n".toByteArray())
+                update(original)
+                Base64.getEncoder().encode(sign())
+            }
         val offer = Upgrade("1.2.3", "https://example.com/sample.apk", "apk", pair.public)
         var content = original
         val mock = client { if (it.encodedPath.endsWith(".sig")) signature else content }

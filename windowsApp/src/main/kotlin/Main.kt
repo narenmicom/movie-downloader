@@ -143,9 +143,10 @@ fun main(args: Array<String>) {
                 runCatching {
                         withContext(Dispatchers.IO) {
                             require(windows)
-                            val library = MovieLibrary(values.folder, movieFolders()) { folder ->
-                                updateConfig { it.copy(folder = folder) }
-                            }
+                            val library =
+                                MovieLibrary(values.folder, movieFolders()) { folder ->
+                                    updateConfig { it.copy(folder = folder) }
+                                }
                             val q =
                                 Qbit(
                                     "http://127.0.0.1:${values.port.toInt()}",
@@ -179,8 +180,7 @@ fun main(args: Array<String>) {
                                 // Keep the chosen adapter. Never fall back to a wildcard listener
                                 // or another network.
                                 while (isActive) {
-                                    status =
-                                        "Connected  •  https://${ip.hostAddress}:9443"
+                                    status = "Connected  •  https://${ip.hostAddress}:9443"
                                     var dns: JmDNS? = null
                                     try {
                                         runCatching {
@@ -297,29 +297,38 @@ fun main(args: Array<String>) {
                                 if (running) "Pair a device" else "Connect this PC",
                                 style = MaterialTheme.typography.headlineLarge,
                             )
-                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
                                 Text("Version ${updates.version}")
-                                TextButton(::checkForUpdates, enabled = !update.busy && update.offer == null) {
+                                TextButton(
+                                    ::checkForUpdates,
+                                    enabled = !update.busy && update.offer == null,
+                                ) {
                                     Text("Check for updates")
                                 }
                             }
                             if (update.message.isNotEmpty()) Text(update.message)
                             update.offer?.let { release ->
-                                Text("Companion ${release.version} is available. The companion will close when setup opens.")
+                                Text(
+                                    "Companion ${release.version} is available. The companion will close when setup opens."
+                                )
                                 if (update.busy) LinearProgressIndicator()
-                                else Row {
-                                    Button({
-                                        scope.launch {
-                                            updates.install(home.resolve("updates")) { installer ->
-                                                java.awt.Desktop.getDesktop().open(installer)
-                                                exitApplication()
+                                else
+                                    Row {
+                                        Button({
+                                            scope.launch {
+                                                updates.install(home.resolve("updates")) { installer
+                                                    ->
+                                                    java.awt.Desktop.getDesktop().open(installer)
+                                                    exitApplication()
+                                                }
                                             }
+                                        }) {
+                                            Text("Download and install")
                                         }
-                                    }) {
-                                        Text("Download and install")
+                                        TextButton(updates::later) { Text("Later") }
                                     }
-                                    TextButton(updates::later) { Text("Later") }
-                                }
                             }
                             Text(status)
                             if (warning.isNotEmpty())
@@ -371,18 +380,24 @@ fun main(args: Array<String>) {
                                     visualTransformation = PasswordVisualTransformation(),
                                 )
                                 if (c.folder.isNotEmpty()) Text(c.folder)
-                                else Button({
-                                    val fc =
-                                        JFileChooser().apply {
-                                            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                                        }
-                                    if (fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION &&
-                                        validFolder(fc.selectedFile))
-                                        c = c.copy(folder = fc.selectedFile.path)
-                                }) {
-                                    Text("Choose family folder")
-                                }
-                                Text("After connecting, you can install Jackett for optional search fallback.")
+                                else
+                                    Button({
+                                        val fc =
+                                            JFileChooser().apply {
+                                                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                                            }
+                                        if (
+                                            fc.showOpenDialog(null) ==
+                                                JFileChooser.APPROVE_OPTION &&
+                                                validFolder(fc.selectedFile)
+                                        )
+                                            c = c.copy(folder = fc.selectedFile.path)
+                                    }) {
+                                        Text("Choose family folder")
+                                    }
+                                Text(
+                                    "After connecting, you can install Jackett for optional search fallback."
+                                )
                                 Button({ connect() }, enabled = windows && !busy) {
                                     Text(if (busy) "Checking…" else "Test and connect")
                                 }
@@ -420,7 +435,11 @@ fun main(args: Array<String>) {
                                         )
                                     }
                                 val currentFolder = c.folder
-                                Text(currentFolder.ifEmpty { "Choose a folder here or in PC library on Android." })
+                                Text(
+                                    currentFolder.ifEmpty {
+                                        "Choose a folder here or in PC library on Android."
+                                    }
+                                )
                                 TextButton({
                                     val chooser =
                                         JFileChooser().apply {
@@ -430,13 +449,19 @@ fun main(args: Array<String>) {
                                         chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION
                                     ) {
                                         runCatching {
-                                            checkNotNull(movies).set(currentFolder, chooser.selectedFile)
-                                        }.onFailure {
-                                            warning = "Folder changed or unavailable. Check the current folder."
-                                        }
+                                                checkNotNull(movies)
+                                                    .set(currentFolder, chooser.selectedFile)
+                                            }
+                                            .onFailure {
+                                                warning =
+                                                    "Folder changed or unavailable. Check the current folder."
+                                            }
                                     }
                                 }) {
-                                    Text(if (currentFolder.isEmpty()) "Choose family folder" else "Change folder for future downloads")
+                                    Text(
+                                        if (currentFolder.isEmpty()) "Choose family folder"
+                                        else "Change folder for future downloads"
+                                    )
                                 }
                                 TextButton({
                                     show = true

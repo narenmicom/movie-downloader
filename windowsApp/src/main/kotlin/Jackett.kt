@@ -48,7 +48,8 @@ internal class Jackett(private val key: String, private val port: Int = 9117) {
             }
         } catch (e: Status) {
             when (e.status) {
-                401, 403 -> JackettStatus.KEY
+                401,
+                403 -> JackettStatus.KEY
                 404 -> JackettStatus.INDEXER
                 else -> JackettStatus.ERROR
             }

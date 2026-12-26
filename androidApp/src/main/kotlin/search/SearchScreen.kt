@@ -91,8 +91,7 @@ fun Search(vm: Movies, s: Library, model: SearchModel = viewModel()) {
         Note("${versions.missed} topics unavailable · try opening a movie directly")
     val rows =
         (if (results.releases.isNotEmpty()) page.releases
-            else if (needVersions) versions.rows
-            else page.movies.map { Release(it, it.title, "") })
+            else if (needVersions) versions.rows else page.movies.map { Release(it, it.title, "") })
             .filter { it.visible(state.filters) }
     val sorted =
         when (state.sort) {

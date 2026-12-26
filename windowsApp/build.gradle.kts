@@ -1,5 +1,4 @@
 import java.util.Properties
-
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -23,10 +22,13 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 
-val releases = Properties().apply {
-    rootProject.file("shared/src/commonMain/resources/family-releases.properties")
-        .inputStream().use { load(it) }
-}
+val releases =
+    Properties().apply {
+        rootProject
+            .file("shared/src/commonMain/resources/family-releases.properties")
+            .inputStream()
+            .use { load(it) }
+    }
 
 compose.desktop.application {
     mainClass = "house.movies.MainKt"

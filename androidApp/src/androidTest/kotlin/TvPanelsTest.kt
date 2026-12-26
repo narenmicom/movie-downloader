@@ -1,8 +1,5 @@
 package house.movies
 
-import house.movies.downloads.Downloads
-import house.movies.settings.Settings
-
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -12,6 +9,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import house.movies.downloads.Downloads
+import house.movies.settings.Settings
 import org.junit.*
 
 class TvPanelsTest {

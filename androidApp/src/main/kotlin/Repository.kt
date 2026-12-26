@@ -501,7 +501,8 @@ class Repository private constructor(val context: Context) : CatalogReader {
                 change { current ->
                     val left = current.outbox - s.outbox.toSet()
                     val base = if (result.delta) s.shared else emptyMap()
-                    val edits = base + result.edits.associateBy { it.key } + left.associateBy { it.key }
+                    val edits =
+                        base + result.edits.associateBy { it.key } + left.associateBy { it.key }
                     val updates =
                         edits
                             .filterKeys { it in choices }

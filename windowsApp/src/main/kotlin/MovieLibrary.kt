@@ -9,7 +9,8 @@ import java.nio.file.attribute.BasicFileAttributes
 
 fun movieFolders(): List<File> =
     listOf(File(System.getProperty("user.home"), "Videos/Family Movies")) +
-        File.listRoots().filter { Kernel32.INSTANCE.GetDriveType(it.path) == WinNT.DRIVE_FIXED }
+        File.listRoots()
+            .filter { Kernel32.INSTANCE.GetDriveType(it.path) == WinNT.DRIVE_FIXED }
             .map { it.resolve("Family Movies") }
 
 private fun linked(file: File): Boolean =
@@ -18,13 +19,21 @@ private fun linked(file: File): Boolean =
     else Files.isSymbolicLink(file.toPath())
 
 fun validFolder(file: File) =
-    file.isAbsolute && file.parentFile != null && file.isDirectory && file.canWrite() &&
+    file.isAbsolute &&
+        file.parentFile != null &&
+        file.isDirectory &&
+        file.canWrite() &&
         generateSequence(file) { it.parentFile }.none(::linked)
 
-class MovieLibrary(initial: String, private val options: List<File>, private val save: (String) -> Unit) {
+class MovieLibrary(
+    initial: String,
+    private val options: List<File>,
+    private val save: (String) -> Unit,
+) {
     @Volatile private var folder = initial
 
-    val needsFolder get() = folder.isEmpty()
+    val needsFolder
+        get() = folder.isEmpty()
 
     fun root(): File? = folder.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf(::validFolder)
 
@@ -45,34 +54,63 @@ class MovieLibrary(initial: String, private val options: List<File>, private val
         set("", selected)
     }
 
-    private val videoTypes = setOf(
-        "mkv", "mp4", "avi", "mov", "m4v", "webm", "mpeg", "mpg", "wmv", "flv",
-        "ts", "m2ts", "mts", "vob", "ogv", "3gp", "divx", "asf", "rmvb", "mxf",
-    )
+    private val videoTypes =
+        setOf(
+            "mkv",
+            "mp4",
+            "avi",
+            "mov",
+            "m4v",
+            "webm",
+            "mpeg",
+            "mpg",
+            "wmv",
+            "flv",
+            "ts",
+            "m2ts",
+            "mts",
+            "vob",
+            "ogv",
+            "3gp",
+            "divx",
+            "asf",
+            "rmvb",
+            "mxf",
+        )
 
     private fun scan(dir: File): List<MovieFile> {
         val files = mutableListOf<MovieFile>()
-        Files.walkFileTree(dir.toPath(), object : SimpleFileVisitor<Path>() {
-            override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes) =
-                if (linked(path.toFile())) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+        Files.walkFileTree(
+            dir.toPath(),
+            object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes) =
+                    if (linked(path.toFile())) FileVisitResult.SKIP_SUBTREE
+                    else FileVisitResult.CONTINUE
 
-            override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
-                val file = path.toFile()
-                if (attrs.isRegularFile && file.extension.lowercase() in videoTypes && !linked(file)) {
-                    val id = runCatching { movieId(file, attrs) }.getOrNull()
-                    files.add(MovieFile(file.name, file.parent, attrs.size(), id))
+                override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    val file = path.toFile()
+                    if (
+                        attrs.isRegularFile &&
+                            file.extension.lowercase() in videoTypes &&
+                            !linked(file)
+                    ) {
+                        val id = runCatching { movieId(file, attrs) }.getOrNull()
+                        files.add(MovieFile(file.name, file.parent, attrs.size(), id))
+                    }
+                    return FileVisitResult.CONTINUE
                 }
-                return FileVisitResult.CONTINUE
-            }
-        })
-        return files.sortedWith(compareByDescending<MovieFile> { it.size }.thenBy { it.folder }.thenBy { it.name })
+            },
+        )
+        return files.sortedWith(
+            compareByDescending<MovieFile> { it.size }.thenBy { it.folder }.thenBy { it.name }
+        )
     }
 
     @Synchronized
     fun delete(id: String): Result {
         require(id.length == 64)
-        val selected = scan(checkNotNull(root())).singleOrNull { it.id == id }
-            ?: return Result("Changed")
+        val selected =
+            scan(checkNotNull(root())).singleOrNull { it.id == id } ?: return Result("Changed")
         val file = File(selected.folder, selected.name)
         return if (deleteMovie(file, id)) Result() else Result("Changed")
     }

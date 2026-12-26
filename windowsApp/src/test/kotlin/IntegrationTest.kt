@@ -213,14 +213,19 @@ class IntegrationTest {
     fun incrementalSyncSurvivesRestartAndResetsAfterRestoreOrScopeChanges() {
         val add = Edit("movie/1", json.encodeToString(movie), 1, "local", "add")
         val remove = add.copy(value = "", timestamp = 2, op = "remove")
-        val (owner, initial) = Store(dir).use { db ->
-            val owner = db.identity(db.pair(Login(db.issue(), "phone"))!!.token)
-            val full = db.sync(owner, Sync(db.pc, listOf(add, add.copy(key = "movie/2", op = "other"))))
-            assertFalse(full.delta)
-            assertEquals(2, full.edits.size)
-            db.backup()
-            owner to requireNotNull(full.cursor)
-        }
+        val (owner, initial) =
+            Store(dir).use { db ->
+                val owner = db.identity(db.pair(Login(db.issue(), "phone"))!!.token)
+                val full =
+                    db.sync(
+                        owner,
+                        Sync(db.pc, listOf(add, add.copy(key = "movie/2", op = "other"))),
+                    )
+                assertFalse(full.delta)
+                assertEquals(2, full.edits.size)
+                db.backup()
+                owner to requireNotNull(full.cursor)
+            }
         Store(dir).use { db ->
             fun sync(cursor: SyncCursor?, vararg edits: Edit) =
                 db.sync(owner, Sync(db.pc, edits.toList(), cursor = cursor))
@@ -241,7 +246,10 @@ class IntegrationTest {
             assertEquals("add", restored.edits.single { it.key == add.key }.op)
 
             val tv = db.identity(db.pair(Login(db.issue(), "tv"))!!.token)
-            db.sync(owner, Sync(db.pc, invite = tv, mode = "Keep in sync", values = mapOf("Audio" to "Tamil")))
+            db.sync(
+                owner,
+                Sync(db.pc, invite = tv, mode = "Keep in sync", values = mapOf("Audio" to "Tamil")),
+            )
             db.sync(tv, Sync(db.pc, invite = owner, mode = "Accept"))
             val linked = sync(restored.cursor)
             assertFalse(linked.delta)

@@ -49,6 +49,8 @@ A family tag, per-transfer generation, movie tag and hash distinguish ownership.
 
 ## Tests and release gates
 
+Pull requests run Kotlin formatting, unit tests, Android lint and builds. Separate API 34 phone and Android TV emulators exercise touch and remote navigation. The phone job also checks pairing, incremental sync, PC library operations and offline handoff against a disposable companion. Run `./gradlew checkKotlinFormat` locally to check Kotlin sources and Gradle scripts. Use `./gradlew formatKotlin` to apply the same formatter.
+
 The default tests use synthetic data, loopback Ktor, TLS and a mock Web API. The opt-in Android bridge test runs separate instrumentation processes across a companion outage. With a fresh disposable AVD and adb on PATH, set FAMILY_DISPOSABLE_AVD to its serial and run `scripts/emulator-handoff.sh`. It uses port 19443, leaves the test installation on that AVD and never clears a device. The TEST_QB_TEMP override is only for an isolated developer fixture with a synthetic loopback seeder on port 59390. Never point tests at a personal profile.
 
 ## In-app updates

@@ -94,14 +94,15 @@ class Qbit(
 
     private fun free() =
         if (libraryFolder != null) libraryFolder.invoke()?.usableSpace
-        else space?.invoke()
-            ?: get("sync/maindata?rid=0")
-                .jsonObject["server_state"]
-                ?.jsonObject
-                ?.get("free_space_on_disk")
-                ?.jsonPrimitive
-                ?.longOrNull
-                ?.takeIf { it >= 0 }
+        else
+            space?.invoke()
+                ?: get("sync/maindata?rid=0")
+                    .jsonObject["server_state"]
+                    ?.jsonObject
+                    ?.get("free_space_on_disk")
+                    ?.jsonPrimitive
+                    ?.longOrNull
+                    ?.takeIf { it >= 0 }
 
     fun snapshot() = Snapshot(transfers().filter { it.generation.isNotEmpty() }, free())
 

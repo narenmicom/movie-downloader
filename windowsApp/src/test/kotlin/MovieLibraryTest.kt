@@ -2,9 +2,9 @@ package house.movies
 
 import java.nio.file.Files
 import kotlin.test.*
+import kotlinx.coroutines.*
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import kotlinx.coroutines.*
 
 class MovieLibraryTest {
     private val dir = Files.createTempDirectory("movie-library").toRealPath().toFile()
@@ -39,8 +39,10 @@ class MovieLibraryTest {
     @Test
     fun transferWaitsForTheFirstFolderAndUsesItsSavePath() {
         MockWebServer().use { mock ->
-            val q = Qbit(mock.url("/").toString().trimEnd('/'), "", "", libraryFolder = library::root)
-            val release = Release(Movie("1", "Test"), "Test", "magnet:?xt=urn:btih:" + "a".repeat(40))
+            val q =
+                Qbit(mock.url("/").toString().trimEnd('/'), "", "", libraryFolder = library::root)
+            val release =
+                Release(Movie("1", "Test"), "Test", "magnet:?xt=urn:btih:" + "a".repeat(40))
             val ticket = Ticket(uid(), "pc", release, confirmed = true)
             mock.enqueue(MockResponse().setBody("[]"))
             assertEquals("Folder", q.submit(ticket).code)
@@ -60,10 +62,11 @@ class MovieLibraryTest {
     @Test
     fun pairedDeletionRejectsReplacementsAndPreservesOtherCopies() {
         val one = first.resolve("Copy.mp4").apply { writeText("one") }
-        val two = first.resolve("nested/Copy.mp4").apply {
-            parentFile.mkdir()
-            writeText("two")
-        }
+        val two =
+            first.resolve("nested/Copy.mp4").apply {
+                parentFile.mkdir()
+                writeText("two")
+            }
         Store(dir).use { db ->
             val port = java.net.ServerSocket(0).use { it.localPort }
             val base = "https://127.0.0.1:$port"
@@ -79,11 +82,16 @@ class MovieLibraryTest {
                 val files = client.post<String, PcLibrary>("library/folder", options.first()).files
                 val stale = files.single { it.folder == first.path }.id!!
                 val replacement = first.resolve("replacement.mp4").apply { writeText("new") }
-                Files.move(replacement.toPath(), one.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                Files.move(
+                    replacement.toPath(),
+                    one.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
                 assertEquals("Changed", client.post<String, Result>("library/delete", stale).code)
                 assertEquals("new", one.readText())
                 assertEquals("two", two.readText())
-                val current = client.get<PcLibrary>("library").files.single { it.folder == first.path }
+                val current =
+                    client.get<PcLibrary>("library").files.single { it.folder == first.path }
                 assertEquals("ok", client.post<String, Result>("library/delete", current.id!!).code)
                 assertFalse(one.exists())
                 assertEquals("two", two.readText())
@@ -108,7 +116,10 @@ class MovieLibraryTest {
         second.resolve("outside.mp4").writeText("outside")
         if (!com.sun.jna.Platform.isWindows()) {
             Files.createSymbolicLink(first.resolve("link").toPath(), second.toPath())
-            Files.createSymbolicLink(first.resolve("link.mp4").toPath(), second.resolve("outside.mp4").toPath())
+            Files.createSymbolicLink(
+                first.resolve("link.mp4").toPath(),
+                second.resolve("outside.mp4").toPath(),
+            )
         }
         val result = library.list()
         assertTrue(result.free!! > 0)

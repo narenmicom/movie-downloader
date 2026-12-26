@@ -8,10 +8,13 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
-val releases = Properties().apply {
-    rootProject.file("shared/src/commonMain/resources/family-releases.properties")
-        .inputStream().use { load(it) }
-}
+val releases =
+    Properties().apply {
+        rootProject
+            .file("shared/src/commonMain/resources/family-releases.properties")
+            .inputStream()
+            .use { load(it) }
+    }
 
 android {
     namespace = "house.movies"

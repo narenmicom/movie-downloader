@@ -72,17 +72,23 @@ class EmulatorBridge {
                             }
                         }
                     val movies = dir.canonicalFile.resolve("Movies").apply { mkdir() }
-                    val large = movies.resolve("Library.Sample.2026.mkv").apply { writeText("large") }
-                    val small = movies.resolve("nested/Library.Sample.2026.mkv").apply {
-                        parentFile.mkdir()
-                        writeText("one")
-                    }
+                    val large =
+                        movies.resolve("Library.Sample.2026.mkv").apply { writeText("large") }
+                    val small =
+                        movies.resolve("nested/Library.Sample.2026.mkv").apply {
+                            parentFile.mkdir()
+                            writeText("one")
+                        }
                     val library = MovieLibrary("", listOf(movies)) {}
                     val api = Server(store, q, library = library)
                     // A fresh certificate can be newer than the disposable emulator's clock.
-                    val cert = api.migration.ks.getCertificate("pc") as java.security.cert.X509Certificate
-                    val waitMillis = cert.notBefore.time - adb("shell", "date", "+%s").trim().toLong() * 1000
-                    check(waitMillis < 60000) { "Sync the emulator clock before running the handoff test." }
+                    val cert =
+                        api.migration.ks.getCertificate("pc") as java.security.cert.X509Certificate
+                    val waitMillis =
+                        cert.notBefore.time - adb("shell", "date", "+%s").trim().toLong() * 1000
+                    check(waitMillis < 60000) {
+                        "Sync the emulator clock before running the handoff test."
+                    }
                     if (waitMillis > 0) Thread.sleep(waitMillis + 1000)
                     val pin = store.issue()
                     fun phase(name: String) {
@@ -123,7 +129,8 @@ class EmulatorBridge {
                         server.stop(100, 1000)
                     }
                     phase("offline")
-                    val restarted = Server(store, api.q, library = library).start("127.0.0.1", 19443)
+                    val restarted =
+                        Server(store, api.q, library = library).start("127.0.0.1", 19443)
                     try {
                         phase("restart")
                         if (profile == null) {

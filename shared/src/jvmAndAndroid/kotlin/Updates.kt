@@ -1,11 +1,11 @@
 package house.movies
 
 import java.io.*
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.*
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,12 +21,14 @@ data class Upgrade(
 ) {
     fun installFile(dir: File, client: OkHttpClient = http): File {
         require(url.startsWith("https://"))
-        val downloads = client.newBuilder()
-            .followRedirects(true)
-            .followSslRedirects(false)
-            .callTimeout(10, TimeUnit.MINUTES)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .build()
+        val downloads =
+            client
+                .newBuilder()
+                .followRedirects(true)
+                .followSslRedirects(false)
+                .callTimeout(10, TimeUnit.MINUTES)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .build()
         val signature = downloads.read(Request.Builder().url("$url.sig").build())
         val verifier = Signature.getInstance("SHA256withRSA")
         verifier.initVerify(publicKey)
@@ -62,8 +64,9 @@ data class Upgrade(
 
 private val releases by lazy {
     java.util.Properties().apply {
-        checkNotNull(Upgrade::class.java.getResourceAsStream("/family-releases.properties"))
-            .use { load(it) }
+        checkNotNull(Upgrade::class.java.getResourceAsStream("/family-releases.properties")).use {
+            load(it)
+        }
     }
 }
 
@@ -83,7 +86,9 @@ fun checkUpgrade(platform: String, client: OkHttpClient = http): Upgrade? {
             )
     val data =
         client.read(
-            Request.Builder().url("https://api.github.com/repos/$repo/releases?per_page=100").build()
+            Request.Builder()
+                .url("https://api.github.com/repos/$repo/releases?per_page=100")
+                .build()
         )
     val ext = if (platform == "android") "apk" else "msi"
     return upgrade(data, repo, platform, current, ext, key)
@@ -134,7 +139,8 @@ class AppUpdates(private val platform: String, private val client: OkHttpClient 
         current.value = UpdateState(message = "Checking for updates…", busy = true)
         try {
             val offer = withContext(Dispatchers.IO) { checkUpgrade(platform, client) }
-            current.value = if (offer != null) UpdateState(offer)
+            current.value =
+                if (offer != null) UpdateState(offer)
                 else UpdateState(message = "You’re up to date.")
         } catch (e: Exception) {
             current.value = UpdateState(message = "Couldn’t check for updates. Try again later.")
@@ -155,7 +161,8 @@ class AppUpdates(private val platform: String, private val client: OkHttpClient 
             open(file)
             current.value = UpdateState()
         } catch (e: Exception) {
-            current.value = UpdateState(offer, "Couldn’t download, verify or open the update. Try again.")
+            current.value =
+                UpdateState(offer, "Couldn’t download, verify or open the update. Try again.")
             if (e is CancellationException) throw e
         }
     }

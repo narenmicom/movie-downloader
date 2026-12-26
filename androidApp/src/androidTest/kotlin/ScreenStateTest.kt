@@ -54,18 +54,25 @@ class CatalogStateTest {
         val first = Release(a, "Tamil 720p", "magnet:?xt=urn:btih:" + "1".repeat(40))
         val better = Release(b, "Tamil 720p ESubs", "magnet:?xt=urn:btih:" + "2".repeat(40))
         try {
-            repo.change { it.copy(prefs = choices.mapValues { e -> e.value.first() } +
-                mapOf("Selection" to "Automatic", "Subtitles" to "Preferred")) }
+            repo.change {
+                it.copy(
+                    prefs =
+                        choices.mapValues { e -> e.value.first() } +
+                            mapOf("Selection" to "Automatic", "Subtitles" to "Preferred")
+                )
+            }
             for (manual in listOf(false, true)) {
                 val next = CompletableDeferred<Page>()
-                val source = object : CatalogReader {
-                    override suspend fun browse(query: String, movie: Movie?, page: Int): Page =
-                        if (movie == a) Page(listOf(a), listOf(first)) else next.await()
-                }
+                val source =
+                    object : CatalogReader {
+                        override suspend fun browse(query: String, movie: Movie?, page: Int): Page =
+                            if (movie == a) Page(listOf(a), listOf(first)) else next.await()
+                    }
                 val model = DetailsModel(app, source)
-                val job = launch(start = CoroutineStart.UNDISPATCHED) {
-                    model.refresh(DetailRequest(a, listOf(a, b), emptyList(), null))
-                }
+                val job =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        model.refresh(DetailRequest(a, listOf(a, b), emptyList(), null))
+                    }
                 Assert.assertEquals(first, model.state.value.chosen)
                 if (manual) model.choose(first)
                 next.complete(Page(listOf(b), listOf(better)))
@@ -79,16 +86,15 @@ class CatalogStateTest {
 
     @Test
     fun jackettPagesUseOneLookupAndStopAtTheLastRelease() = runBlocking {
-        val rows = (1..50).map {
-            Release(Movie(it.toString(), "Sample $it"), "Sample $it", "")
-        }
+        val rows = (1..50).map { Release(Movie(it.toString(), "Sample $it"), "Sample $it", "") }
         var calls = 0
-        val source = object : CatalogReader {
-            override suspend fun browse(query: String, movie: Movie?, page: Int): Page {
-                calls++
-                return Page(rows.map { it.movie }, rows)
+        val source =
+            object : CatalogReader {
+                override suspend fun browse(query: String, movie: Movie?, page: Int): Page {
+                    calls++
+                    return Page(rows.map { it.movie }, rows)
+                }
             }
-        }
         val model = SearchModel(ApplicationProvider.getApplicationContext(), source)
         model.submit(query = "Sample")
         model.search(requireNotNull(model.state.value.request), null)

@@ -26,7 +26,8 @@ internal fun JackettPanel(saved: String, save: (String) -> Unit) {
     fun persist(value: String) {
         try {
             if (saved != value) save(value)
-            status = if (value.isBlank()) "Search fallback disabled." else JackettStatus.READY.message
+            status =
+                if (value.isBlank()) "Search fallback disabled." else JackettStatus.READY.message
         } catch (_: Exception) {
             status = "Couldn’t save Jackett settings. Check permissions and retry."
         }
@@ -38,39 +39,46 @@ internal fun JackettPanel(saved: String, save: (String) -> Unit) {
         scope.launch {
             try {
                 if (install) {
-                    status = "Finish the Windows installer. Choose the Windows service for automatic startup."
+                    status =
+                        "Finish the Windows installer. Choose the Windows service for automatic startup."
                     try {
                         withContext(Dispatchers.IO) { installJackett() }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         manualInstaller = true
-                        status = "WinGet couldn’t confirm installation. Use the official installer or try an existing Jackett."
+                        status =
+                            "WinGet couldn’t confirm installation. Use the official installer or try an existing Jackett."
                         return@launch
                     }
                 }
-                status = if (manual) "Checking TamilMV search…" else "Setting up TamilMV in Jackett…"
-                val candidate = if (manual) key else withContext(Dispatchers.IO) {
-                    if (install) {
-                        repeat(10) {
-                            try {
-                                return@withContext configureJackett()
-                            } catch (_: java.net.ConnectException) {
-                                delay(1000)
+                status =
+                    if (manual) "Checking TamilMV search…" else "Setting up TamilMV in Jackett…"
+                val candidate =
+                    if (manual) key
+                    else
+                        withContext(Dispatchers.IO) {
+                            if (install) {
+                                repeat(10) {
+                                    try {
+                                        return@withContext configureJackett()
+                                    } catch (_: java.net.ConnectException) {
+                                        delay(1000)
+                                    }
+                                }
                             }
+                            configureJackett()
                         }
-                    }
-                    configureJackett()
-                }
                 val result = withContext(Dispatchers.IO) { Jackett(candidate).check() }
                 if (result == JackettStatus.READY) persist(candidate) else status = result.message
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                status = when {
-                    e is java.net.ConnectException -> JackettStatus.OFFLINE.message
-                    e is Status && e.status in listOf(401, 403) ->
-                        "Sign in on the dashboard, add TamilMV and paste the API key below."
-                    else -> "Automatic setup failed. Check TamilMV in the dashboard and retry."
-                }
+                status =
+                    when {
+                        e is java.net.ConnectException -> JackettStatus.OFFLINE.message
+                        e is Status && e.status in listOf(401, 403) ->
+                            "Sign in on the dashboard, add TamilMV and paste the API key below."
+                        else -> "Automatic setup failed. Check TamilMV in the dashboard and retry."
+                    }
             } finally {
                 working = false
             }
@@ -83,17 +91,22 @@ internal fun JackettPanel(saved: String, save: (String) -> Unit) {
         TextButton({ expanded = true }) { Text("Manage Jackett") }
         return
     }
-    Text("Recommended if direct search fails. Setup adds TamilMV if needed and tests search on this PC.")
+    Text(
+        "Recommended if direct search fails. Setup adds TamilMV if needed and tests search on this PC."
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (saved.isEmpty()) {
             Button({ setup(install = true) }, enabled = !working) { Text("Install Jackett") }
         }
         Button({ setup() }, enabled = !working) { Text("Set up TamilMV") }
-        TextButton({
-            key = saved
-            status = ""
-            expanded = false
-        }, enabled = !working) {
+        TextButton(
+            {
+                key = saved
+                status = ""
+                expanded = false
+            },
+            enabled = !working,
+        ) {
             Text(if (saved.isEmpty()) "Skip" else "Done")
         }
     }

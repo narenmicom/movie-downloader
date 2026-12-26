@@ -39,9 +39,10 @@ class HandoffTest {
             ui.onNodeWithText("Torrent results").assertExists()
 
             val before = repo.state.value
-            val offline = before.pcs.single().copy(
-                id = uid(), name = "Other PC", url = "https://127.0.0.1:19444"
-            )
+            val offline =
+                before.pcs
+                    .single()
+                    .copy(id = uid(), name = "Other PC", url = "https://127.0.0.1:19444")
             runBlocking { repo.change { it.copy(pcs = it.pcs + offline) } }
             try {
                 ui.onNodeWithText("Settings").performClick()
@@ -55,7 +56,9 @@ class HandoffTest {
                 ui.onNodeWithText(name).assertDoesNotExist()
                 ui.onNodeWithText("Torrent results").assertExists()
             } finally {
-                runBlocking { repo.change { it.copy(pcs = before.pcs, preferred = before.preferred) } }
+                runBlocking {
+                    repo.change { it.copy(pcs = before.pcs, preferred = before.preferred) }
+                }
             }
         }
     }
@@ -78,18 +81,24 @@ class HandoffTest {
                 ui.onNodeWithText("Host or IP address").assertTextContains("127.0.0.1")
                 ui.onNodeWithText("HTTPS port").assertTextContains("19443")
                 ui.onNodeWithText("Check PC identity").performScrollTo().performClick()
-                val fingerprint = requireNotNull(args.getString("cert")).chunked(4).joinToString(" ")
+                val fingerprint =
+                    requireNotNull(args.getString("cert")).chunked(4).joinToString(" ")
                 ui.waitUntil(10000) {
                     ui.onAllNodesWithText(fingerprint).fetchSemanticsNodes().isNotEmpty() ||
-                        ui.onAllNodesWithText("Could not confirm", substring = true).fetchSemanticsNodes().isNotEmpty()
+                        ui.onAllNodesWithText("Could not confirm", substring = true)
+                            .fetchSemanticsNodes()
+                            .isNotEmpty()
                 }
                 ui.onNodeWithText(fingerprint).assertExists()
-                ui.onNodeWithText("Six-digit PIN").performTextInput(requireNotNull(args.getString("code")))
+                ui.onNodeWithText("Six-digit PIN")
+                    .performTextInput(requireNotNull(args.getString("code")))
                 ui.onNodeWithText("Fingerprint matches · Pair").performScrollTo().performClick()
                 ui.waitUntil(15000) {
                     var folderSetup = false
                     activity.onActivity {
-                        folderSetup = androidx.lifecycle.ViewModelProvider(it)[Movies::class.java].screen == "PC library"
+                        folderSetup =
+                            androidx.lifecycle.ViewModelProvider(it)[Movies::class.java].screen ==
+                                "PC library"
                     }
                     folderSetup
                 }
@@ -105,10 +114,15 @@ class HandoffTest {
                 repo.change { it.edit("movie/101", json.encodeToString(Movie.serializer(), first)) }
                 repo.sync()
                 val cursor = requireNotNull(repo.state.value.peers?.cursor)
-                repo.change { it.edit("movie/102", json.encodeToString(Movie.serializer(), second)) }
+                repo.change {
+                    it.edit("movie/102", json.encodeToString(Movie.serializer(), second))
+                }
                 repo.sync()
                 val updated = repo.state.value
-                check(updated.peers?.let { it.delta && it.cursor!!.revision > cursor.revision } == true)
+                check(
+                    updated.peers?.let { it.delta && it.cursor!!.revision > cursor.revision } ==
+                        true
+                )
                 check(updated.family.toSet() == setOf(first, second) && updated.outbox.isEmpty())
                 repo.change { it.edit("movie/101", "") }
                 repo.sync()

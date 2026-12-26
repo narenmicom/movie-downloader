@@ -293,17 +293,19 @@ class Store(val dir: File, val clock: () -> Long = System::currentTimeMillis) : 
         transaction {
             if (savedEpoch == null) put("sync-epoch", epoch)
             if (changes != previous) {
-                changes = changes.mapValues { (k, e) ->
-                    if (previous[k] == e) e else e.copy(revision = revision)
-                }
+                changes =
+                    changes.mapValues { (k, e) ->
+                        if (previous[k] == e) e else e.copy(revision = revision)
+                    }
                 save("house", changes)
             }
             save("links", links)
             save("offers", offers)
         }
-        val since = s.cursor?.takeIf {
-            it.epoch == epoch && it.group == group && it.revision in 0..lastRevision
-        }
+        val since =
+            s.cursor?.takeIf {
+                it.epoch == epoch && it.group == group && it.revision in 0..lastRevision
+            }
         // Echo authoritative values for submitted keys even if an offline edit lost a conflict.
         val submitted = incoming.mapTo(mutableSetOf()) { it.key }
         val pending = offers[id]?.takeIf { it.from in names }
