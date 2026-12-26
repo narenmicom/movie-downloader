@@ -66,6 +66,7 @@ fun Details(
         active != null -> Live(s.destination!!, active, false)
         else ->
             Pill("Download · ${bytes(r.size)} · ${s.destination?.name ?: "Choose PC"}", true) {
+                model.choose(r)
                 s.destination?.let { downloads.enqueue(it, r) } ?: vm.chooseDestination(r)
             }
     }

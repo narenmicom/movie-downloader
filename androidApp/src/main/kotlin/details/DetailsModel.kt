@@ -18,7 +18,10 @@ constructor(app: Application, catalog: CatalogReader = Repository.of(app)) :
     private val versions = MutableStateFlow(Versions())
     val state = versions.asStateFlow()
 
+    private var explicitChoice: Release? = null
+
     fun choose(release: Release) {
+        explicitChoice = release
         versions.update { it.copy(chosen = release) }
     }
 
@@ -28,7 +31,7 @@ constructor(app: Application, catalog: CatalogReader = Repository.of(app)) :
             old.copy(
                 page = page,
                 chosen =
-                    old.chosen
+                    explicitChoice
                         ?: if (prefs["Selection"] == "Automatic")
                             page.releases
                                 .filter { it.matches(prefs) }
@@ -43,6 +46,7 @@ constructor(app: Application, catalog: CatalogReader = Repository.of(app)) :
     suspend fun refresh(request: DetailRequest) {
         if (versions.value.request !== request) {
             complete = false
+            explicitChoice = request.pick
             versions.value = Versions(request, chosen = request.pick)
             if (request.versions.isNotEmpty()) {
                 show(Page(listOf(request.movie), request.versions))
