@@ -46,7 +46,7 @@ components:
         application/json:
           schema: {}
     failure:
-      description: Invalid input (400), expired session (401), revoked or unauthorized access (403), unavailable service (503)
+      description: Invalid input (400), expired session (401), revoked or unauthorized access (403), rate limited (429), unavailable service (503). A 429 or 503 may include Retry-After in seconds
 paths:
   /pairings:
     post:

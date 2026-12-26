@@ -211,6 +211,12 @@ class Server(
                                     }
                                 }
                             respondText(data, ContentType.Application.Json)
+                        } catch (e: Status) {
+                            if (e.status in listOf(429, 503) && e.retryAt > 0) {
+                                val remaining = (e.retryAt - System.currentTimeMillis()).coerceAtLeast(0)
+                                response.headers.append(HttpHeaders.RetryAfter, (remaining / 1000 + if (remaining % 1000 > 0) 1 else 0).toString())
+                                respond(HttpStatusCode.fromValue(e.status))
+                            } else respond(HttpStatusCode.ServiceUnavailable)
                         } catch (_: IllegalArgumentException) {
                             respond(HttpStatusCode.BadRequest)
                         } catch (_: Exception) {

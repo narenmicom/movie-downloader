@@ -8,6 +8,7 @@ import okhttp3.*
 
 val http =
     OkHttpClient.Builder()
+        .addInterceptor(RetryAfter())
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -15,7 +16,7 @@ val http =
         .connectTimeout(4, TimeUnit.SECONDS)
         .build()
 
-class Status(val status: Int) : IOException("HTTP $status")
+class Status(val status: Int, val retryAt: Long = 0) : IOException("HTTP $status")
 
 fun OkHttpClient.read(req: Request): String =
     newCall(req).execute().use {
