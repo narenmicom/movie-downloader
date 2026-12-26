@@ -84,7 +84,11 @@ data class Page(
 
 internal class VersionLookupError(message: String) : java.io.IOException(message)
 
-class Repository private constructor(val context: Context) {
+interface CatalogReader {
+    suspend fun browse(query: String, movie: Movie? = null, page: Int = 1): Page
+}
+
+class Repository private constructor(val context: Context) : CatalogReader {
     companion object {
         private var instance: Repository? = null
 
@@ -193,7 +197,7 @@ class Repository private constructor(val context: Context) {
             d
         }
 
-    suspend fun browse(query: String, movie: Movie? = null, page: Int = 1): Page =
+    override suspend fun browse(query: String, movie: Movie?, page: Int): Page =
         withContext(Dispatchers.IO) {
             val key = if (movie == null) "cache/query/$page/$query" else "cache/topic/${movie.id}"
             val now = System.currentTimeMillis()

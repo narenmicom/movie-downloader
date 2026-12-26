@@ -79,6 +79,11 @@ class EmulatorBridge {
                     }
                     val library = MovieLibrary("", listOf(movies)) {}
                     val api = Server(store, q, library = library)
+                    // A fresh certificate can be newer than the disposable emulator's clock.
+                    val cert = api.migration.ks.getCertificate("pc") as java.security.cert.X509Certificate
+                    val waitMillis = cert.notBefore.time - adb("shell", "date", "+%s").trim().toLong() * 1000
+                    check(waitMillis < 60000) { "Sync the emulator clock before running the handoff test." }
+                    if (waitMillis > 0) Thread.sleep(waitMillis + 1000)
                     val pin = store.issue()
                     fun phase(name: String) {
                         val out =

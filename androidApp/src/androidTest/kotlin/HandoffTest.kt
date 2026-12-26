@@ -67,15 +67,39 @@ class HandoffTest {
         val phase = args.getString("phase")!!
         val repo = Repository.of(InstrumentationRegistry.getInstrumentation().targetContext)
         if (phase == "library") return library(repo)
+        if (phase == "pair") {
+            check(runBlocking { repo.change { it }.pcs.isEmpty() })
+            ActivityScenario.launch(Phone::class.java).use { activity ->
+                ui.waitUntil(10000) {
+                    ui.onAllNodesWithText("Host or IP address").fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithText("Host or IP address").performTextInput("127.0.0.1")
+                ui.onNodeWithText("HTTPS port").performTextReplacement("19443")
+                ui.onNodeWithText("Host or IP address").assertTextContains("127.0.0.1")
+                ui.onNodeWithText("HTTPS port").assertTextContains("19443")
+                ui.onNodeWithText("Check PC identity").performScrollTo().performClick()
+                val fingerprint = requireNotNull(args.getString("cert")).chunked(4).joinToString(" ")
+                ui.waitUntil(10000) {
+                    ui.onAllNodesWithText(fingerprint).fetchSemanticsNodes().isNotEmpty() ||
+                        ui.onAllNodesWithText("Could not confirm", substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithText(fingerprint).assertExists()
+                ui.onNodeWithText("Six-digit PIN").performTextInput(requireNotNull(args.getString("code")))
+                ui.onNodeWithText("Fingerprint matches · Pair").performScrollTo().performClick()
+                ui.waitUntil(15000) {
+                    var folderSetup = false
+                    activity.onActivity {
+                        folderSetup = androidx.lifecycle.ViewModelProvider(it)[Movies::class.java].screen == "PC library"
+                    }
+                    folderSetup
+                }
+                check(repo.state.value.destination?.cert == args.getString("cert"))
+            }
+            return
+        }
         runBlocking {
             val before = repo.change { it }
-            if (phase == "pair") {
-                require(before.pcs.isEmpty())
-                val base = "https://127.0.0.1:19443"
-                val cert = withContext(Dispatchers.IO) { inspect(base) }
-                require(cert == args.getString("cert"))
-                repo.connect(base, cert, "", args.getString("code")!!, "Emulator")
-            } else if (phase == "wake") {
+            if (phase == "wake") {
                 check(before.seen.isEmpty())
                 repo.poll()
                 check(repo.state.value.snapshots.getValue(before.preferred).items.isEmpty())

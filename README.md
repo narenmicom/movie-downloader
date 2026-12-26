@@ -19,6 +19,10 @@ Use JDK 17 with the Android SDK (platform 35 and build tools 35). Set ANDROID_HO
 - Extract `windowsApp/build/distributions/FamilyMovies-windows-x64.zip` on Windows x64. With Java 17 on PATH, launch `FamilyMovies.cmd`. The MSI packages its own runtime. Start at sign-in requires the installed build.
 - The Android setup screen supports browsing before pairing. Direct qBittorrent requires a trusted HTTPS Web UI with an explicit port. These credentials grant broad access to qBittorrent outside the app. A direct connection cannot host family sync.
 
+## Android screen architecture
+
+Phone and TV share the screen ViewModels under `androidApp/src/main/kotlin/`. The home, search, details, bookmarks, downloads, setup, settings and library packages own their screen state and actions. Compose observes read-only state flows. The activity retains navigation and the selected release during setup. Room, the transfer queue and background workers continue to use the same repository. Catalog ViewModels accept a `CatalogReader` so tests can exercise topic resolution and cached responses without contacting a provider.
+
 ## Companion setup
 
 1. Install and open qBittorrent separately. Automatic setup is opt-in and requires the standard Windows installation, a stopped process and a profile with no Web UI settings. It saves a backup next to the INI, creates a random login and restricts the Web UI to loopback. For an existing Web UI, use manual setup with the local port and credentials.

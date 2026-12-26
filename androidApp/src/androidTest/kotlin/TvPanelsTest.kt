@@ -1,5 +1,8 @@
 package house.movies
 
+import house.movies.downloads.Downloads
+import house.movies.settings.Settings
+
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -47,7 +50,7 @@ class TvPanelsTest {
         val transfer = Transfer("abc", "Sample", "downloading", 0.2, 0, 0, 1, "", "gen-1")
         val current = mutableStateOf(transfer)
         val vm = ui.runOnUiThread { ViewModelProvider(ui.activity)[Movies::class.java] }
-        vm.repo.online.value += pc.id
+        Repository.of(ui.activity).online.value += pc.id
         try {
             ui.setContent {
                 val snapshot = Snapshot(listOf(current.value), 5242880)
@@ -71,7 +74,7 @@ class TvPanelsTest {
             ui.onNodeWithText("Delete for everyone").assertDoesNotExist()
             ui.onNodeWithText("Pause").assertDoesNotExist()
         } finally {
-            vm.repo.online.value -= pc.id
+            Repository.of(ui.activity).online.value -= pc.id
         }
     }
 }

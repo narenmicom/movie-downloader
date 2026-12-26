@@ -1,4 +1,4 @@
-package house.movies
+package house.movies.library
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -6,7 +6,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.*
+import androidx.lifecycle.viewmodel.compose.viewModel
+import house.movies.*
 
 @Composable
 fun FileDetails(file: MovieFile) {
@@ -16,37 +17,22 @@ fun FileDetails(file: MovieFile) {
 }
 
 @Composable
-fun LibraryScreen(vm: Movies, pc: Destination?) {
+fun LibraryScreen(vm: Movies, pc: Destination?, model: LibraryModel = viewModel()) {
     if (pc == null || pc.cert.isEmpty()) {
         Note("Pair with the Windows companion to browse files on the PC.")
         Pill("Connect a computer") { vm.go("Setup") }
         return
     }
-    var data by remember { mutableStateOf<PcLibrary?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val state by model.state.collectAsState()
+    val current = state.takeIf { it.pc == pc } ?: FolderState(pc, busy = true)
+    val data = current.data
+    val busy = current.busy
     var selected by remember { mutableStateOf<MovieFile?>(null) }
-    var notice by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val online by vm.repo.online.collectAsState()
-
-    suspend fun load(choice: String? = null) {
-        if (busy) return
+    val online by model.online.collectAsState()
+    LaunchedEffect(pc, pc.id in online) {
         selected = null
-        busy = true
-        notice = ""
-        data = null
-        try {
-            data = vm.repo.pcLibrary(pc, choice)
-            if (choice != null) vm.repo.poll()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            notice = if (choice == null) "Library unavailable. Check the companion and movie folder."
-                else "Couldn’t confirm the folder. Refresh to check the saved choice."
-        } finally {
-            busy = false
-        }
+        model.load(pc)
     }
-    LaunchedEffect(pc.id in online) { load() }
     selected?.let { file ->
         AlertDialog(
             onDismissRequest = { selected = null },
@@ -61,42 +47,28 @@ fun LibraryScreen(vm: Movies, pc: Destination?) {
                 TextButton({
                     if (selected != file || busy) return@TextButton
                     selected = null
-                    busy = true
-                    data = null
-                    scope.launch {
-                        val result = runCatching { vm.repo.deleteMovie(pc, checkNotNull(file.id)) }
-                        ensureActive()
-                        busy = false
-                        if (result.getOrNull()?.code == "ok") {
-                            load()
-                            notice = "Deleted ${file.name}. $notice"
-                        } else if (result.isSuccess) {
-                            notice = "File changed or missing. Refresh and select a file again."
-                        } else {
-                            notice = "Couldn’t confirm deletion. Refresh before selecting a file again."
-                        }
-                    }
-                }) { Text("Delete permanently") }
+                    model.delete(pc, file)
+                }) {
+                    Text("Delete permanently")
+                }
             },
             dismissButton = { TextButton({ selected = null }) { Text("Cancel") } },
         )
     }
-    if (notice.isNotEmpty()) Text(notice)
+    if (current.notice.isNotEmpty()) Text(current.notice)
     if (busy) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         return
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Pill("Refresh") { scope.launch { load() } } }
+        item { Pill("Refresh") { model.load(pc) } }
         val library = data ?: return@LazyColumn
         if (library.folder.isEmpty()) {
             item {
                 Heading("Choose a movie folder")
                 Note("Choose another location on the PC using the Windows companion.")
             }
-            items(library.choices) { path ->
-                Pill(path) { scope.launch { load(path) } }
-            }
+            items(library.choices) { path -> Pill(path) { model.load(pc, path) } }
         } else {
             item {
                 Text(library.folder)

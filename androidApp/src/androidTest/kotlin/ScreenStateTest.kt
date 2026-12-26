@@ -1,0 +1,96 @@
+package house.movies
+
+import android.app.Application
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ApplicationProvider
+import house.movies.details.DetailsModel
+import house.movies.search.SearchModel
+import kotlinx.coroutines.*
+import org.junit.*
+
+class ScreenStateTest {
+    @get:Rule val ui = createAndroidComposeRule<Phone>()
+
+    @Test
+    fun searchAndChosenVersionSurviveRecreationAndCancelledSetup() {
+        val movie = Movie("101", "Family Sample (2026)")
+        val release =
+            Release(movie, "Sample Tamil 720p 1 MB", "magnet:?xt=urn:btih:" + "8".repeat(40))
+        val repo = Repository.of(ui.activity)
+        val before = runBlocking { repo.change { it } }
+        Assume.assumeTrue(before.destination == null)
+        ui.waitUntil(10000) {
+            ui.onAllNodesWithText("Choose a computer").fetchSemanticsNodes().isNotEmpty() ||
+                ui.onAllNodesWithText("Discover").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.runOnUiThread { ViewModelProvider(ui.activity)[Movies::class.java].go("Search") }
+        ui.onNode(hasSetTextAction()).performTextInput("Family Sample")
+        ui.onNodeWithText("More filters").performClick()
+        ui.runOnUiThread {
+            ViewModelProvider(ui.activity)[Movies::class.java].open(movie, listOf(release), release)
+        }
+        ui.onNodeWithText("Download ·", substring = true).performScrollTo().performClick()
+        ui.onNodeWithText("Choose a computer").assertExists()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("Cancel").performScrollTo().performClick()
+        ui.onNodeWithText("Download ·", substring = true).assertExists()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNode(hasSetTextAction()).assertTextContains("Family Sample")
+        ui.onNodeWithText("Year · All").assertExists()
+        Assert.assertEquals(before.queue, repo.state.value.queue)
+    }
+}
+
+class CatalogStateTest {
+    @Test
+    fun groupedTopicsKeepTheChosenReleaseAndOldestCacheTime() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val a = Movie("101", "Fixture (2026)")
+        val b = a.copy(id = "102")
+        val first = Release(a, "Tamil 720p 1 MB", "magnet:?xt=urn:btih:" + "1".repeat(40))
+        val second = Release(b, "Tamil 1080p 2 MB", "magnet:?xt=urn:btih:" + "2".repeat(40))
+        val source =
+            object : CatalogReader {
+                override suspend fun browse(query: String, movie: Movie?, page: Int): Page =
+                    if (movie == a) Page(listOf(a), listOf(first), 50L)
+                    else Page(listOf(b), listOf(first, second), 30L)
+            }
+        val model = DetailsModel(app, source)
+        val request = DetailRequest(a, listOf(a, b), emptyList(), first)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { model.refresh(request) }
+        try {
+            val state = model.state.value
+            Assert.assertEquals(listOf(first, second), state.page?.releases)
+            Assert.assertEquals(30L, state.page?.stale)
+            Assert.assertEquals(first, state.chosen)
+        } finally {
+            job.cancelAndJoin()
+        }
+        Assert.assertFalse(model.status.value.loading)
+    }
+
+    @Test
+    fun aSlowSearchCannotReplaceNewerResults() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val pending = CompletableDeferred<Page>()
+        val newest = Page(listOf(Movie("103", "Second title")))
+        val source =
+            object : CatalogReader {
+                override suspend fun browse(query: String, movie: Movie?, page: Int): Page =
+                    if (query == "First") pending.await() else newest
+            }
+        val model = SearchModel(app, source)
+        model.submit(query = "First")
+        val first =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                model.search(requireNotNull(model.state.value.request), null)
+            }
+        model.submit(query = "Second")
+        model.search(requireNotNull(model.state.value.request), null)
+        pending.complete(Page(listOf(Movie("104", "First title"))))
+        first.join()
+        Assert.assertEquals(newest, model.page.value)
+    }
+}
