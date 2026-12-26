@@ -210,6 +210,50 @@ class IntegrationTest {
     }
 
     @Test
+    fun incrementalSyncSurvivesRestartAndResetsAfterRestoreOrScopeChanges() {
+        val add = Edit("movie/1", json.encodeToString(movie), 1, "local", "add")
+        val remove = add.copy(value = "", timestamp = 2, op = "remove")
+        val (owner, initial) = Store(dir).use { db ->
+            val owner = db.identity(db.pair(Login(db.issue(), "phone"))!!.token)
+            val full = db.sync(owner, Sync(db.pc, listOf(add, add.copy(key = "movie/2", op = "other"))))
+            assertFalse(full.delta)
+            assertEquals(2, full.edits.size)
+            db.backup()
+            owner to requireNotNull(full.cursor)
+        }
+        Store(dir).use { db ->
+            fun sync(cursor: SyncCursor?, vararg edits: Edit) =
+                db.sync(owner, Sync(db.pc, edits.toList(), cursor = cursor))
+            val idle = sync(initial)
+            assertTrue(idle.delta)
+            assertEquals(initial, idle.cursor)
+            assertTrue(idle.edits.isEmpty())
+            val deleted = sync(initial, remove)
+            assertEquals("", deleted.edits.single().value)
+            // The first response was lost. Replaying the edit must not advance the cursor.
+            assertEquals(deleted, sync(initial, remove))
+            assertEquals("remove", sync(deleted.cursor, add).edits.single().op)
+            assertEquals(2, sync(null).edits.size)
+            assertFalse(sync(initial.copy(revision = Long.MAX_VALUE)).delta)
+            db.restore(db.backups().single())
+            val restored = sync(deleted.cursor)
+            assertFalse(restored.delta)
+            assertEquals("add", restored.edits.single { it.key == add.key }.op)
+
+            val tv = db.identity(db.pair(Login(db.issue(), "tv"))!!.token)
+            db.sync(owner, Sync(db.pc, invite = tv, mode = "Keep in sync", values = mapOf("Audio" to "Tamil")))
+            db.sync(tv, Sync(db.pc, invite = owner, mode = "Accept"))
+            val linked = sync(restored.cursor)
+            assertFalse(linked.delta)
+            assertEquals("Tamil", linked.edits.single { it.key == "Audio" }.value)
+            db.sync(tv, Sync(db.pc, mode = "Disconnect"))
+            val independent = sync(linked.cursor)
+            assertFalse(independent.delta)
+            assertTrue(independent.edits.all { it.key.startsWith("movie/") })
+        }
+    }
+
+    @Test
     fun household() {
         var now = 100L
         Store(dir) { now }

@@ -187,12 +187,15 @@ data class Edit(
     val timestamp: Long,
     val device: String,
     val op: String,
+    val revision: Long = 0,
 )
 
 fun merge(old: Map<String, Edit>, changes: List<Edit>): Map<String, Edit> =
     (old.values + changes)
         .groupBy { it.key }
         .mapValues { (_, v) -> v.maxWith(compareBy(Edit::timestamp, Edit::device, Edit::op)) }
+
+@Serializable data class SyncCursor(val epoch: String, val group: String, val revision: Long)
 
 @Serializable
 data class Sync(
@@ -203,6 +206,8 @@ data class Sync(
     val mode: String = "",
     val values: Prefs = emptyMap(),
     val peer: String = "",
+    val cursor: SyncCursor? = null,
+    val delta: Boolean = false,
 )
 
 fun Ticket.failed(now: Long, auto: Boolean, why: String): Ticket =

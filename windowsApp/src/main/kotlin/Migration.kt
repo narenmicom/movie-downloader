@@ -78,6 +78,7 @@ class Migration(val db: Store, val cert: String, val ks: KeyStore) {
             db.transaction {
                 for (k in listOf("house", "links", "offers")) db.put(k, data.records.getValue(k))
                 db.save("visitors", visitors)
+                db.put("sync-epoch", uid())
                 db.save("incoming", proof)
             }
             db.pc

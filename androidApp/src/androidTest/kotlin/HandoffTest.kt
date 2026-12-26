@@ -99,6 +99,23 @@ class HandoffTest {
         }
         runBlocking {
             val before = repo.change { it }
+            if (phase == "sync") {
+                val first = Movie("101", "First sample")
+                val second = Movie("102", "Second sample")
+                repo.change { it.edit("movie/101", json.encodeToString(Movie.serializer(), first)) }
+                repo.sync()
+                val cursor = requireNotNull(repo.state.value.peers?.cursor)
+                repo.change { it.edit("movie/102", json.encodeToString(Movie.serializer(), second)) }
+                repo.sync()
+                val updated = repo.state.value
+                check(updated.peers?.let { it.delta && it.cursor!!.revision > cursor.revision } == true)
+                check(updated.family.toSet() == setOf(first, second) && updated.outbox.isEmpty())
+                repo.change { it.edit("movie/101", "") }
+                repo.sync()
+                repo.sync()
+                check(repo.state.value.family == listOf(second))
+                return@runBlocking
+            }
             if (phase == "wake") {
                 check(before.seen.isEmpty())
                 repo.poll()

@@ -115,6 +115,7 @@ class EmulatorBridge {
                     val server = api.start("127.0.0.1", 19443)
                     try {
                         phase("pair")
+                        phase("sync")
                         phase("library")
                         assertFalse(large.exists())
                         assertEquals("one", small.readText())

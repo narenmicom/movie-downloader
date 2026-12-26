@@ -489,6 +489,7 @@ class Repository private constructor(val context: Context) : CatalogReader {
                             Sync(
                                 d.pc,
                                 pending,
+                                cursor = s.peers?.takeIf { it.pc == d.pc }?.cursor,
                                 invite = invite,
                                 mode = mode,
                                 values =
@@ -499,7 +500,8 @@ class Repository private constructor(val context: Context) : CatalogReader {
                 require(result.pc == d.pc)
                 change { current ->
                     val left = current.outbox - s.outbox.toSet()
-                    val edits = result.edits.associateBy { it.key } + left.associateBy { it.key }
+                    val base = if (result.delta) s.shared else emptyMap()
+                    val edits = base + result.edits.associateBy { it.key } + left.associateBy { it.key }
                     val updates =
                         edits
                             .filterKeys { it in choices }

@@ -146,7 +146,12 @@ paths:
         '101': {description: Switching protocols}
   /sync:
     post:
-      summary: Merge offline edits, process invitations and return device-authorized household state
+      summary: Merge offline edits and return device-authorized household changes
+      description: |
+        Omit cursor for the full snapshot. Save the returned cursor with applied edits.
+        Send it back on the next request. With delta=true, merge returned edits including
+        removals. Otherwise replace the local snapshot. Sharing changes, migration or
+        restore can invalidate cursors. Older companions always return full snapshots.
       responses: *responses
   /export:
     post:

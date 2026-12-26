@@ -229,7 +229,8 @@ class Store(val dir: File, val clock: () -> Long = System::currentTimeMillis) : 
         val offers = load<Map<String, Invitation>>("offers").orEmpty().toMutableMap()
         val links = load<Map<String, String>>("links").orEmpty().toMutableMap()
         val offer = offers[id]?.takeIf { it.from in names }
-        var changes = load<Map<String, Edit>>("house").orEmpty()
+        val previous = load<Map<String, Edit>>("house").orEmpty()
+        var changes = previous
         fun disconnect(device: String) {
             links.remove(device)?.let { links.remove(it) }
         }
@@ -278,36 +279,47 @@ class Store(val dir: File, val clock: () -> Long = System::currentTimeMillis) : 
                                 it.isEmpty() || it.startsWith("$SOURCE/")
                             }
                         )
-                    e.copy(device = id)
+                    e.copy(device = id, revision = 0)
                 } else {
                     require(e.value in choices.getValue(e.key))
-                    e.copy(key = "$group/${e.key}", device = id)
+                    e.copy(key = "$group/${e.key}", device = id, revision = 0)
                 }
             }
         changes = merge(changes, incoming)
-        db.autoCommit = false
-        try {
-            save("house", changes)
+        val lastRevision = previous.values.maxOfOrNull { it.revision } ?: 0
+        val revision = if (changes == previous) lastRevision else lastRevision + 1
+        val savedEpoch = read("sync-epoch")
+        val epoch = savedEpoch ?: uid()
+        transaction {
+            if (savedEpoch == null) put("sync-epoch", epoch)
+            if (changes != previous) {
+                changes = changes.mapValues { (k, e) ->
+                    if (previous[k] == e) e else e.copy(revision = revision)
+                }
+                save("house", changes)
+            }
             save("links", links)
             save("offers", offers)
-            db.commit()
-        } catch (e: Exception) {
-            db.rollback()
-            throw e
-        } finally {
-            db.autoCommit = true
         }
+        val since = s.cursor?.takeIf {
+            it.epoch == epoch && it.group == group && it.revision in 0..lastRevision
+        }
+        // Echo authoritative values for submitted keys even if an offline edit lost a conflict.
+        val submitted = incoming.mapTo(mutableSetOf()) { it.key }
         val pending = offers[id]?.takeIf { it.from in names }
         return Sync(
             pc,
             changes.values
                 .filter { it.key.startsWith("movie/") || it.key.startsWith("$group/") }
+                .filter { since == null || it.revision > since.revision || it.key in submitted }
                 .map { it.copy(key = it.key.removePrefix("$group/")) },
             names - id,
             pending?.from.orEmpty(),
             pending?.mode.orEmpty(),
             pending?.values.orEmpty(),
             peer.orEmpty(),
+            cursor = SyncCursor(epoch, group, revision),
+            delta = since != null,
         )
     }
 
@@ -360,7 +372,11 @@ class Store(val dir: File, val clock: () -> Long = System::currentTimeMillis) : 
     fun restore(file: File) {
         require(file in backups())
         require(read("frozen") == null)
-        put("house", verify(file))
+        val restored = verify(file)
+        transaction {
+            put("house", restored)
+            put("sync-epoch", uid())
+        }
     }
 
     override fun close() = db.close()
