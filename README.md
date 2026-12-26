@@ -33,7 +33,11 @@ Phone and TV share the screen ViewModels under `androidApp/src/main/kotlin/`. Th
 
 ## PC library
 
-Open **PC library** or **Manage storage** to see video files in the selected companion’s folder and its subfolders, largest first. Search checks these filenames before querying the catalog. Direct qBittorrent connections only support transfer management.
+Open **PC library** or **Manage storage** on the phone or TV to browse the selected PC’s movie folder. Select a subfolder to open it, or use Back or **Parent folder** to go up. Each folder lists its movies largest first. Search checks these filenames before querying the catalog. Direct qBittorrent connections only support transfer management.
+
+If Windows already shares the movie folder or a parent folder on the LAN, the companion advertises the closest ordinary share. In **PC library**, choose **Windows share sign-in** and enter the Windows account with access to that share (for example, `FAMILY-PC\alex`) and its password. Android remembers a successful sign-in in encrypted storage on that device and uses signed SMB 2/3. **Forget Windows sign-in** removes the saved account. The Windows account needs delete permission to remove movies over SMB.
+
+The library shows **Windows share (SMB)** or **Windows companion** above the folders. It uses the paired companion when a usable share or login is unavailable, including with older companions. An uncertain or denied deletion requires refreshing and selecting the file again.
 
 Paired devices can permanently delete individual files here, including manually copied movies. Check the filename and folder before confirming. This deletes the selected file only. Use Downloads to manage the associated qBittorrent transfer.
 
@@ -50,6 +54,8 @@ A family tag, per-transfer generation, movie tag and hash distinguish ownership.
 ## Tests and release gates
 
 Pull requests run Kotlin formatting, unit tests, Android lint and builds. Separate API 34 phone and Android TV emulators exercise touch and remote navigation. The phone job also checks pairing, incremental sync, PC library operations and offline handoff against a disposable companion. Run `./gradlew checkKotlinFormat` locally to check Kotlin sources and Gradle scripts. Use `./gradlew formatKotlin` to apply the same formatter.
+
+The emulator CI jobs also browse a disposable signed Samba share, check a read-only share and verify that deleting a nested movie preserves a same-named copy. Windows CI checks discovery against a temporary Windows share.
 
 The default tests use synthetic data, loopback Ktor, TLS and a mock Web API. The opt-in Android bridge test runs separate instrumentation processes across a companion outage. With a fresh disposable AVD and adb on PATH, set FAMILY_DISPOSABLE_AVD to its serial and run `scripts/emulator-handoff.sh`. It uses port 19443, leaves the test installation on that AVD and never clears a device. The TEST_QB_TEMP override is only for an isolated developer fixture with a synthetic loopback seeder on port 59390. Never point tests at a personal profile.
 

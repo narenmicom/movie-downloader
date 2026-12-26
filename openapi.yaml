@@ -82,6 +82,10 @@ paths:
     get:
       summary: Movie folder, free bytes and recursive movie list, or available folder choices before setup
       responses: *responses
+  /library/location:
+    get:
+      summary: Get the configured movie folder, free bytes and optional local SMB share name and relative folder components
+      responses: *responses
   /library/folder:
     post:
       summary: Save the first offered folder selected and return the current library

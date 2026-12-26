@@ -148,12 +148,56 @@ data class Snapshot(
     val completions: Map<String, String>? = null,
 )
 
+private val videoTypes =
+    setOf(
+        "mkv",
+        "mp4",
+        "avi",
+        "mov",
+        "m4v",
+        "webm",
+        "mpeg",
+        "mpg",
+        "wmv",
+        "flv",
+        "ts",
+        "m2ts",
+        "mts",
+        "vob",
+        "ogv",
+        "3gp",
+        "divx",
+        "asf",
+        "rmvb",
+        "mxf",
+    )
+
+fun isMovieFile(name: String) = name.substringAfterLast('.', "").lowercase() in videoTypes
+
+fun folderComponent(value: String) =
+    value.isNotBlank() &&
+        value != "." &&
+        value != ".." &&
+        !value.endsWith('.') &&
+        !value.endsWith(' ') &&
+        value.none { it.code < 32 || it in "\\/:*?\"<>|" }
+
+@Serializable data class MovieShare(val name: String, val prefix: List<String> = emptyList())
+
+@Serializable
+data class LibraryLocation(
+    val folder: String = "",
+    val share: MovieShare? = null,
+    val free: Long? = null,
+)
+
 @Serializable
 data class PcLibrary(
     val folder: String = "",
     val choices: List<String> = emptyList(),
     val free: Long? = null,
     val files: List<MovieFile> = emptyList(),
+    val folders: List<String> = emptyList(),
 )
 
 @Serializable

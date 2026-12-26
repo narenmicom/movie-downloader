@@ -153,6 +153,33 @@ class Repository private constructor(val context: Context) : CatalogReader {
             pc.remote().get<Map<String, String>>("capabilities")["needsFolder"] == "true"
         }
 
+    internal suspend fun libraryLocation(pc: Destination) =
+        withContext(Dispatchers.IO) {
+            try {
+                pc.remote().get<LibraryLocation>("library/location")
+            } catch (e: Status) {
+                if (e.status == 404) null else throw e
+            }
+        }
+
+    internal fun windowsLogin(pc: Destination): house.movies.library.WindowsLogin? {
+        val key = "smb/${pc.cert}"
+        val user = secrets.getString("$key/user", null) ?: return null
+        return house.movies.library.WindowsLogin(
+            user,
+            secrets.getString("$key/pass", null) ?: return null,
+        )
+    }
+
+    internal fun saveWindowsLogin(pc: Destination, login: house.movies.library.WindowsLogin?) {
+        val key = "smb/${pc.cert}"
+        secrets
+            .edit()
+            .putString("$key/user", login?.user)
+            .putString("$key/pass", login?.password)
+            .apply()
+    }
+
     suspend fun pcLibrary(pc: Destination, choice: String? = null): PcLibrary =
         withContext(Dispatchers.IO) {
             if (choice == null) pc.remote().get<PcLibrary>("library")

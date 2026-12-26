@@ -133,6 +133,8 @@ class Server(
                             val data =
                                 withContext(Dispatchers.IO) {
                                     when (path) {
+                                        "library/location" ->
+                                            json.encodeToString(checkNotNull(library).location())
                                         "library" ->
                                             json.encodeToString(checkNotNull(library).list())
                                         "library/delete" ->
@@ -251,6 +253,7 @@ class Server(
                                 "search",
                                 "downloads",
                             )) post(path) { call.runApi(path) }
+                        get("library/location") { call.runApi("library/location") }
                         get("library") { call.runApi("library") }
                         get("handoff") { call.runApi("handoff") }
                         get("capabilities") { call.runApi("capabilities") }

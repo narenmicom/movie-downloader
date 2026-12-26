@@ -25,6 +25,7 @@ android {
         versionCode = releases.getProperty("androidCode").toInt()
         versionName = releases.getProperty("androidVersion")
     }
+    packaging.resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
     buildFeatures.compose = true
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,6 +35,7 @@ android {
 
 dependencies {
     implementation(project(":shared"))
+    implementation("com.hierynomus:smbj:0.15.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.3")
     implementation("androidx.tv:tv-material:1.0.0")
     implementation("androidx.activity:activity-compose:1.10.1")

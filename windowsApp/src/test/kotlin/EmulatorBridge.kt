@@ -79,7 +79,8 @@ class EmulatorBridge {
                             parentFile.mkdir()
                             writeText("one")
                         }
-                    val library = MovieLibrary("", listOf(movies)) {}
+                    val library =
+                        MovieLibrary("", listOf(movies), { MovieShare("Unavailable fixture") }) {}
                     val api = Server(store, q, library = library)
                     // A fresh certificate can be newer than the disposable emulator's clock.
                     val cert =

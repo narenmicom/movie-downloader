@@ -77,6 +77,7 @@ class MovieLibraryTest {
                 assertFails { remote.get<PcLibrary>("library") }
                 val access = remote.post<Login, Access>("pairings", Login(db.issue(), "Phone"))
                 val client = Remote(base, api.cert, access.token)
+                assertEquals(LibraryLocation(), client.get<LibraryLocation>("library/location"))
                 val options = client.get<PcLibrary>("library").choices
                 assertFails { client.post<String, PcLibrary>("library/folder", dir.path) }
                 val files = client.post<String, PcLibrary>("library/folder", options.first()).files
@@ -105,6 +106,29 @@ class MovieLibraryTest {
     }
 
     @Test
+    fun discoversTheWindowsRunnerShare() {
+        val share = System.getenv("FAMILY_TEST_SMB_SHARE")
+        org.junit.Assume.assumeNotNull(share)
+        val root = java.io.File(System.getenv("FAMILY_TEST_SMB_FOLDER"))
+        assertEquals(MovieShare(share, listOf("Movies")), windowsMovieShare(root))
+    }
+
+    @Test
+    fun advertisesOnlyTheClosestNonAdministrativeShareContainingTheMovieFolder() {
+        val movies = first.resolve("Movies")
+        val shares =
+            listOf(
+                WindowsShare("Root", dir.path),
+                WindowsShare("Media", first.path),
+                WindowsShare("C$", movies.path),
+                WindowsShare("Other", second.path),
+            )
+        assertEquals(MovieShare("Media", listOf("Movies")), matchingShare(movies, shares))
+        assertEquals(MovieShare("Media"), matchingShare(first, shares))
+        assertNull(matchingShare(first.resolveSibling("AB"), shares.drop(1)))
+    }
+
+    @Test
     fun scansOnlyNestedMoviesLargestFirst() {
         library.choose(first.path)
         assertTrue(library.list().files.isEmpty())
@@ -123,6 +147,7 @@ class MovieLibraryTest {
         }
         val result = library.list()
         assertTrue(result.free!! > 0)
+        assertEquals(listOf(nested.path), result.folders)
         assertEquals(listOf(3L, 1L), result.files.map { it.size })
         assertEquals(listOf(nested.path, first.path), result.files.map { it.folder })
         assertEquals(2, result.files.map { it.id!! }.distinct().size)

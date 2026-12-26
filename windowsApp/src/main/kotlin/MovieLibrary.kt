@@ -28,6 +28,7 @@ fun validFolder(file: File) =
 class MovieLibrary(
     initial: String,
     private val options: List<File>,
+    private val discoverShare: (File) -> MovieShare? = ::windowsMovieShare,
     private val save: (String) -> Unit,
 ) {
     @Volatile private var folder = initial
@@ -54,46 +55,23 @@ class MovieLibrary(
         set("", selected)
     }
 
-    private val videoTypes =
-        setOf(
-            "mkv",
-            "mp4",
-            "avi",
-            "mov",
-            "m4v",
-            "webm",
-            "mpeg",
-            "mpg",
-            "wmv",
-            "flv",
-            "ts",
-            "m2ts",
-            "mts",
-            "vob",
-            "ogv",
-            "3gp",
-            "divx",
-            "asf",
-            "rmvb",
-            "mxf",
-        )
-
-    private fun scan(dir: File): List<MovieFile> {
+    private fun scan(dir: File, folders: MutableList<String>? = null): List<MovieFile> {
         val files = mutableListOf<MovieFile>()
         Files.walkFileTree(
             dir.toPath(),
             object : SimpleFileVisitor<Path>() {
-                override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes) =
-                    if (linked(path.toFile())) FileVisitResult.SKIP_SUBTREE
-                    else FileVisitResult.CONTINUE
+                override fun preVisitDirectory(
+                    path: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    if (linked(path.toFile())) return FileVisitResult.SKIP_SUBTREE
+                    if (path != dir.toPath()) folders?.add(path.toString())
+                    return FileVisitResult.CONTINUE
+                }
 
                 override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
                     val file = path.toFile()
-                    if (
-                        attrs.isRegularFile &&
-                            file.extension.lowercase() in videoTypes &&
-                            !linked(file)
-                    ) {
+                    if (attrs.isRegularFile && isMovieFile(file.name) && !linked(file)) {
                         val id = runCatching { movieId(file, attrs) }.getOrNull()
                         files.add(MovieFile(file.name, file.parent, attrs.size(), id))
                     }
@@ -116,9 +94,22 @@ class MovieLibrary(
     }
 
     @Synchronized
+    fun location(): LibraryLocation {
+        if (needsFolder) return LibraryLocation()
+        val dir = checkNotNull(root())
+        return LibraryLocation(folder, discoverShare(dir), dir.usableSpace)
+    }
+
+    @Synchronized
     fun list(): PcLibrary {
         if (folder.isEmpty()) return PcLibrary(choices = options.map { it.path })
         val dir = checkNotNull(root())
-        return PcLibrary(folder, free = dir.usableSpace, files = scan(dir))
+        val folders = mutableListOf<String>()
+        return PcLibrary(
+            folder,
+            free = dir.usableSpace,
+            files = scan(dir, folders),
+            folders = folders,
+        )
     }
 }
