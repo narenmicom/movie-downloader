@@ -79,8 +79,9 @@ fun Search(vm: Movies, s: Library, model: SearchModel = viewModel()) {
         local.files.forEach { file -> Column { FileDetails(file) } }
         if (!local.message.startsWith("Checking ")) Heading("Torrent results")
     }
-    val page = data ?: return
+    val results = data ?: return
     if (request == null) return
+    val page = remember(results, request.page) { results.searchPage(request.page) }
     Cached(page)
     val versions by model.resolved.collectAsState()
     val needVersions = state.list || state.filters.values.any { it != "All" }
@@ -89,7 +90,8 @@ fun Search(vm: Movies, s: Library, model: SearchModel = viewModel()) {
     if (versions.missed > 0)
         Note("${versions.missed} topics unavailable · try opening a movie directly")
     val rows =
-        (if (needVersions || page.releases.isNotEmpty()) versions.rows
+        (if (results.releases.isNotEmpty()) page.releases
+            else if (needVersions) versions.rows
             else page.movies.map { Release(it, it.title, "") })
             .filter { it.visible(state.filters) }
     val sorted =
@@ -132,8 +134,8 @@ fun Search(vm: Movies, s: Library, model: SearchModel = viewModel()) {
                 }
             }
     Strip {
-        if (request.page > 1) Pill("Previous") { model.submit(request.page - 1, request.query) }
-        if (page.movies.size >= 25)
-            Pill("Next page") { model.submit(request.page + 1, request.query) }
+        if (request.page > 1) Pill("Previous") { model.turnPage(request.page - 1) }
+        if (results.hasNext(request.page, request.query))
+            Pill("Next page") { model.turnPage(request.page + 1) }
     }
 }

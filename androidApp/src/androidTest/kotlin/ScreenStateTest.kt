@@ -6,7 +6,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import house.movies.details.DetailsModel
-import house.movies.search.SearchModel
+import house.movies.search.*
 import kotlinx.coroutines.*
 import org.junit.*
 
@@ -44,6 +44,33 @@ class ScreenStateTest {
 }
 
 class CatalogStateTest {
+    @Test
+    fun jackettPagesUseOneLookupAndStopAtTheLastRelease() = runBlocking {
+        val rows = (1..50).map {
+            Release(Movie(it.toString(), "Sample $it"), "Sample $it", "")
+        }
+        var calls = 0
+        val source = object : CatalogReader {
+            override suspend fun browse(query: String, movie: Movie?, page: Int): Page {
+                calls++
+                return Page(rows.map { it.movie }, rows)
+            }
+        }
+        val model = SearchModel(ApplicationProvider.getApplicationContext(), source)
+        model.submit(query = "Sample")
+        model.search(requireNotNull(model.state.value.request), null)
+        val results = requireNotNull(model.page.value)
+        Assert.assertTrue(results.hasNext(1, "Sample"))
+        Assert.assertEquals(rows.take(25), results.searchPage(1).releases)
+        model.turnPage(2)
+        model.search(requireNotNull(model.state.value.request), null)
+        Assert.assertEquals(rows.drop(25), results.searchPage(2).releases)
+        Assert.assertFalse(results.hasNext(2, "Sample"))
+        model.turnPage(1)
+        model.search(requireNotNull(model.state.value.request), null)
+        Assert.assertEquals(1, calls)
+    }
+
     @Test
     fun groupedTopicsKeepTheChosenReleaseAndOldestCacheTime() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()

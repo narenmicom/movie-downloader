@@ -7,6 +7,21 @@ import kotlinx.coroutines.flow.*
 
 data class SearchRequest(val query: String, val page: Int, val sequence: Int)
 
+private const val PAGE_SIZE = 25
+
+// Jackett returns one release list. Direct catalog calls already return a page of topics.
+internal fun Page.searchPage(number: Int): Page {
+    require(number > 0)
+    if (releases.isEmpty()) return this
+    val start = ((number - 1L) * PAGE_SIZE).coerceAtMost(releases.size.toLong()).toInt()
+    val rows = releases.drop(start).take(PAGE_SIZE)
+    return copy(movies = rows.map { it.movie }, releases = rows)
+}
+
+internal fun Page.hasNext(number: Int, query: String) =
+    if (releases.isNotEmpty()) number.toLong() * PAGE_SIZE < releases.size
+    else query.isNotBlank() && movies.size >= PAGE_SIZE
+
 data class SearchOptions(
     val query: String = "",
     val request: SearchRequest? = null,
@@ -68,6 +83,12 @@ constructor(app: Application, catalog: CatalogReader = Repository.of(app)) :
         options.update {
             it.copy(request = SearchRequest(query, page, (it.request?.sequence ?: 0) + 1))
         }
+    }
+
+    fun turnPage(number: Int) {
+        val request = state.value.request ?: return
+        if (result.value?.releases.isNullOrEmpty()) submit(number, request.query)
+        else options.update { it.copy(request = request.copy(page = number)) }
     }
 
     suspend fun search(request: SearchRequest, pc: Destination?) {
