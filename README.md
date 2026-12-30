@@ -77,4 +77,10 @@ python3 scripts/prepare-update.py "windowsApp/build/compose/binaries/main/msi/Fa
 
 3. Review the installer, its detached signature and checksum in `build/updates/<tag>/`. After approval, attach all three files to a stable GitHub release using the printed tag (`android-vX.Y.Z` or `windows-vX.Y.Z`). Drafts, prereleases and releases missing either the installer or signature are ignored. The signature covers the UTF-8 prefix `family-movies/EXT/X.Y.Z\n` with one trailing newline followed by the installer bytes. Choose a license and production signing identities before public distribution.
 
-The API inventory is in [openapi.yaml](openapi.yaml). Both clients use OkHttp for shared JVM and Android transport. Ktor serves the Windows API. Family sync sends changes since the device’s last saved revision, including bookmark removals. Older companions and devices use full snapshots. Restore, migration and changes to preference-sharing scope trigger a fresh snapshot. Large households, concurrent edits during migration, DHCP changes, real Jackett service behavior and production release compatibility need further validation. This is a development build.
+The API inventory is in [openapi.yaml](openapi.yaml). Both clients use OkHttp for shared JVM and Android transport. Ktor serves the Windows API. Family sync sends changes since the device’s last saved revision, including bookmark removals. Older companions and devices use full snapshots. Restore, migration and changes to preference-sharing scope trigger a fresh snapshot.
+
+## Remaining work
+
+The requested SMB folder browsing, confirmed file deletion and companion fallback are implemented on phone and TV. On Windows, the movie folder or a parent folder must already be shared. The installer checks share discovery on a real Windows SMB share before publishing a build artifact.
+
+Remaining validation includes a physical Android TV paired with a household Windows PC, large household syncs, concurrent edits during migration, DHCP changes, live Jackett searches and upgrades from prior production installations.

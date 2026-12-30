@@ -1,23 +1,29 @@
 package house.movies
 
 import com.sun.jna.Platform
+import com.sun.jna.platform.win32.COM.WbemcliUtil.WmiQuery
+import com.sun.jna.platform.win32.Ole32
+import com.sun.jna.platform.win32.WinError
 import java.io.File
-import java.util.concurrent.TimeUnit
-import kotlinx.serialization.Serializable
 
-@Serializable internal data class WindowsShare(val Name: String, val Path: String)
+internal data class WindowsShare(val name: String, val path: String)
+
+private enum class ShareProperty {
+    NAME,
+    PATH,
+}
 
 internal fun matchingShare(root: File, shares: List<WindowsShare>): MovieShare? {
     val folder = root.toPath().normalize()
     return shares
         .asSequence()
-        .filter { folderComponent(it.Name) && !it.Name.endsWith('$') && it.Path.isNotBlank() }
-        .map { it to File(it.Path).toPath().normalize() }
+        .filter { folderComponent(it.name) && !it.name.endsWith('$') && it.path.isNotBlank() }
+        .map { it to File(it.path).toPath().normalize() }
         .filter { (_, path) -> path.isAbsolute && folder.startsWith(path) }
         .sortedByDescending { (_, path) -> path.nameCount }
         .map { (share, path) ->
             MovieShare(
-                share.Name,
+                share.name,
                 path.relativize(folder).map { it.toString() }.filter { it.isNotEmpty() },
             )
         }
@@ -26,45 +32,27 @@ internal fun matchingShare(root: File, shares: List<WindowsShare>): MovieShare? 
 
 internal fun windowsMovieShare(root: File): MovieShare? {
     if (!Platform.isWindows()) return null
-    // Query existing local shares. The movie path and share names never enter the command.
-    val script =
-        """
-        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding
-        ConvertTo-Json -Compress -InputObject @(Get-SmbShare -Special ${'$'}false -ErrorAction Stop | Select-Object Name,Path)
-    """
-            .trimIndent()
     return runCatching {
-            val output = File.createTempFile("movie-shares-", ".json")
+            val com = Ole32.INSTANCE
+            val result = com.CoInitializeEx(null, Ole32.COINIT_MULTITHREADED).toInt()
+            // An existing apartment is usable, but only our own initialization must be balanced.
+            check(result >= 0 || result == WinError.RPC_E_CHANGED_MODE)
             try {
-                val powershell =
-                    File(
-                        System.getenv("SystemRoot"),
-                        "System32/WindowsPowerShell/v1.0/powershell.exe",
-                    )
-                val process =
-                    ProcessBuilder(
-                            powershell.path,
-                            "-NoProfile",
-                            "-NonInteractive",
-                            "-Command",
-                            script,
-                        )
-                        .redirectOutput(output)
-                        .redirectError(ProcessBuilder.Redirect.DISCARD)
-                        .start()
-                try {
-                    check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0)
-                    matchingShare(
-                        root,
-                        json.decodeFromString<List<WindowsShare>>(
-                            output.readText().removePrefix("\uFEFF")
-                        ),
-                    )
-                } finally {
-                    if (process.isAlive) process.destroyForcibly().waitFor()
-                }
+                val rows =
+                    WmiQuery("Win32_Share WHERE Type = 0", ShareProperty::class.java).execute(5000)
+                val shares =
+                    (0 until rows.resultCount).mapNotNull { row ->
+                        val name =
+                            rows.getValue(ShareProperty.NAME, row) as? String
+                                ?: return@mapNotNull null
+                        val path =
+                            rows.getValue(ShareProperty.PATH, row) as? String
+                                ?: return@mapNotNull null
+                        WindowsShare(name, path)
+                    }
+                matchingShare(root, shares)
             } finally {
-                output.delete()
+                if (result >= 0) com.CoUninitialize()
             }
         }
         .getOrNull()
